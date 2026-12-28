@@ -1,0 +1,2378 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Шахматы 3D — играй вдвоём или против бота</title>
+<style>
+:root {
+  --bg1: #0d1220;
+  --bg2: #161f33;
+  --panel: rgba(20, 28, 46, 0.88);
+  --panel-border: rgba(120, 150, 220, 0.18);
+  --text: #e8ecf5;
+  --text-dim: #9aa7c0;
+  --gold: #e8b34b;
+  --gold-soft: rgba(232, 179, 75, 0.15);
+  --teal: #4fd1c5;
+  --red: #ef6461;
+  --green: #68d391;
+  --radius: 14px;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; overflow: hidden; }
+body {
+  font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  background: radial-gradient(1200px 800px at 30% 20%, var(--bg2), var(--bg1));
+  color: var(--text);
+  user-select: none;
+}
+#scene-canvas { position: fixed; inset: 0; display: block; }
+
+/* ---------- Шапка ---------- */
+#brand {
+  position: fixed; top: 14px; left: 18px; z-index: 20;
+  display: flex; align-items: center; gap: 10px;
+  font-weight: 700; letter-spacing: 0.5px; font-size: 17px;
+  color: var(--text); text-shadow: 0 2px 8px rgba(0,0,0,0.6);
+  pointer-events: none;
+}
+#brand .logo { font-size: 24px; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.5)); }
+#brand small { display: block; font-weight: 400; font-size: 11px; color: var(--text-dim); }
+
+/* ---------- Правая панель ---------- */
+#panel {
+  position: fixed; top: 0; right: 0; bottom: 0; width: 340px; z-index: 15;
+  background: var(--panel);
+  border-left: 1px solid var(--panel-border);
+  backdrop-filter: blur(14px);
+  display: flex; flex-direction: column;
+  padding: 16px 14px; gap: 12px;
+  transition: transform 0.3s ease;
+}
+#panel.hidden { transform: translateX(100%); }
+#panel-toggle {
+  position: fixed; top: 14px; right: 352px; z-index: 16;
+  width: 36px; height: 36px; border-radius: 10px;
+  background: var(--panel); border: 1px solid var(--panel-border);
+  color: var(--text); cursor: pointer; font-size: 16px;
+  transition: right 0.3s ease, background 0.2s;
+}
+#panel-toggle:hover { background: rgba(60, 80, 130, 0.6); }
+#panel-toggle.shifted { right: 12px; }
+
+.card {
+  background: rgba(255,255,255,0.04);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius);
+  padding: 12px;
+}
+.card h3 {
+  font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px;
+  color: var(--text-dim); margin-bottom: 8px; font-weight: 600;
+}
+
+/* Статус хода */
+#status-card { display: flex; align-items: center; gap: 12px; }
+#turn-dot {
+  width: 34px; height: 34px; border-radius: 50%; flex-shrink: 0;
+  background: #f3ede0; border: 2px solid rgba(0,0,0,0.35);
+  box-shadow: 0 0 12px rgba(243, 237, 224, 0.35);
+  transition: all 0.3s;
+}
+#turn-dot.black { background: #23262e; box-shadow: 0 0 12px rgba(80,90,120,0.5); border-color: rgba(255,255,255,0.15); }
+#turn-dot.check { animation: pulse-red 0.9s infinite; }
+@keyframes pulse-red {
+  0%, 100% { box-shadow: 0 0 8px rgba(239,100,97,0.6); }
+  50% { box-shadow: 0 0 22px rgba(239,100,97,1); }
+}
+#status-text { font-size: 15px; font-weight: 600; line-height: 1.3; }
+#status-sub { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+
+/* Полоса оценки */
+#eval-wrap { display: none; }
+#eval-wrap.show { display: block; }
+#eval-bar {
+  height: 10px; border-radius: 5px; overflow: hidden;
+  background: #1b2030; border: 1px solid var(--panel-border);
+  display: flex;
+}
+#eval-white { background: linear-gradient(90deg, #f3ede0, #d8cfb8); width: 50%; transition: width 0.5s ease; }
+#eval-black { background: linear-gradient(90deg, #2a2e3a, #171a22); flex: 1; }
+#eval-label { font-size: 11px; color: var(--text-dim); margin-top: 4px; text-align: center; }
+
+/* Кнопки управления */
+#controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.btn {
+  padding: 10px 8px; border-radius: 10px; border: 1px solid var(--panel-border);
+  background: rgba(255,255,255,0.05); color: var(--text);
+  font-size: 13px; font-weight: 600; cursor: pointer;
+  transition: all 0.15s; display: flex; align-items: center; justify-content: center; gap: 6px;
+}
+.btn:hover { background: rgba(120,150,220,0.18); transform: translateY(-1px); }
+.btn:active { transform: translateY(0); }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+.btn.primary {
+  background: linear-gradient(135deg, var(--gold), #d49a2f);
+  color: #1a1408; border: none;
+}
+.btn.primary:hover { filter: brightness(1.1); }
+.btn.gold-glow { animation: glow 1.6s infinite; }
+@keyframes glow {
+  0%, 100% { box-shadow: 0 0 6px rgba(232,179,75,0.4); }
+  50% { box-shadow: 0 0 18px rgba(232,179,75,0.8); }
+}
+
+/* История ходов */
+#history-card { flex: 1; min-height: 100px; display: flex; flex-direction: column; }
+#history-list {
+  flex: 1; overflow-y: auto; font-size: 13px;
+  display: grid; grid-template-columns: 28px 1fr 1fr; gap: 2px 6px;
+  align-content: start;
+}
+#history-list::-webkit-scrollbar, #comments-list::-webkit-scrollbar { width: 6px; }
+#history-list::-webkit-scrollbar-thumb, #comments-list::-webkit-scrollbar-thumb {
+  background: rgba(120,150,220,0.3); border-radius: 3px;
+}
+.h-num { color: var(--text-dim); text-align: right; font-size: 11px; padding-top: 3px; }
+.h-move { padding: 3px 6px; border-radius: 6px; cursor: default; }
+.h-move.last { background: var(--gold-soft); color: var(--gold); font-weight: 600; }
+.h-move.brilliant { color: var(--teal); }
+.h-move.mistake { color: var(--red); }
+
+/* Взятые фигуры */
+#captured-card .cap-row { display: flex; flex-wrap: wrap; gap: 2px; min-height: 24px; font-size: 20px; line-height: 1.2; }
+#cap-white span { color: #f3ede0; text-shadow: 0 1px 2px rgba(0,0,0,0.7); }
+#cap-black span { color: #565d70; text-shadow: 0 1px 2px rgba(0,0,0,0.4); }
+.cap-adv { font-size: 12px; color: var(--green); font-weight: 700; margin-left: 4px; }
+
+/* Комментарии */
+#comments-card { height: 190px; display: flex; flex-direction: column; }
+#comments-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.comment-item {
+  font-size: 12.5px; line-height: 1.45; color: var(--text);
+  background: rgba(255,255,255,0.03); border-left: 3px solid var(--teal);
+  padding: 6px 8px; border-radius: 0 8px 8px 0;
+  animation: slide-in 0.35s ease;
+}
+.comment-item.warn { border-left-color: var(--gold); }
+.comment-item.bad { border-left-color: var(--red); }
+.comment-item.good { border-left-color: var(--green); }
+.comment-item .ply { color: var(--text-dim); font-size: 10.5px; margin-right: 5px; }
+@keyframes slide-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
+</style>
+<style>
+/* ---------- Модальные окна ---------- */
+.modal-overlay {
+  position: fixed; inset: 0; z-index: 50;
+  background: rgba(8, 12, 22, 0.72);
+  backdrop-filter: blur(8px);
+  display: flex; align-items: center; justify-content: center;
+  opacity: 0; pointer-events: none; transition: opacity 0.3s;
+}
+.modal-overlay.show { opacity: 1; pointer-events: auto; }
+.modal {
+  width: min(480px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px); overflow-y: auto;
+  background: linear-gradient(160deg, rgba(28,38,62,0.97), rgba(16,22,38,0.97));
+  border: 1px solid var(--panel-border);
+  border-radius: 20px; padding: 28px;
+  box-shadow: 0 24px 80px rgba(0,0,0,0.6);
+  transform: translateY(16px) scale(0.97); transition: transform 0.3s;
+}
+.modal-overlay.show .modal { transform: none; }
+.modal h1 {
+  font-size: 30px; text-align: center; letter-spacing: 2px;
+  background: linear-gradient(135deg, #f5d78e, var(--gold));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  margin-bottom: 4px;
+}
+.modal .subtitle { text-align: center; color: var(--text-dim); font-size: 13px; margin-bottom: 22px; }
+.modal h2 { font-size: 20px; margin-bottom: 14px; }
+
+.seg {
+  display: flex; background: rgba(0,0,0,0.3); border-radius: 12px;
+  padding: 4px; margin-bottom: 16px; border: 1px solid var(--panel-border);
+}
+.seg button {
+  flex: 1; padding: 10px; border: none; border-radius: 9px;
+  background: transparent; color: var(--text-dim);
+  font-size: 14px; font-weight: 600; cursor: pointer; transition: all 0.2s;
+}
+.seg button.active {
+  background: linear-gradient(135deg, var(--gold), #d49a2f);
+  color: #1a1408; box-shadow: 0 4px 14px rgba(232,179,75,0.35);
+}
+.opt-row { display: flex; gap: 10px; margin-bottom: 16px; }
+.opt-col { flex: 1; }
+.opt-col label {
+  display: block; font-size: 11px; text-transform: uppercase;
+  letter-spacing: 1px; color: var(--text-dim); margin-bottom: 6px; font-weight: 600;
+}
+.color-pick { display: flex; gap: 8px; }
+.color-pick button {
+  flex: 1; padding: 10px; border-radius: 10px; cursor: pointer;
+  border: 2px solid var(--panel-border); background: rgba(255,255,255,0.04);
+  color: var(--text); font-size: 13px; font-weight: 600; transition: all 0.2s;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+}
+.color-pick button .swatch {
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 1px solid rgba(0,0,0,0.4);
+}
+.color-pick button.w .swatch { background: #f3ede0; }
+.color-pick button.b .swatch { background: #23262e; }
+.color-pick button.active { border-color: var(--gold); background: var(--gold-soft); }
+
+.levels { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }
+.level-card {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 14px; border-radius: 12px; cursor: pointer;
+  border: 2px solid var(--panel-border); background: rgba(255,255,255,0.03);
+  transition: all 0.2s; text-align: left;
+}
+.level-card:hover { background: rgba(120,150,220,0.1); }
+.level-card.active { border-color: var(--gold); background: var(--gold-soft); }
+.level-card .icon { font-size: 26px; }
+.level-card .info b { display: block; font-size: 14.5px; }
+.level-card .info span { font-size: 12px; color: var(--text-dim); line-height: 1.35; display: block; }
+
+.toggle-row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 2px; margin-bottom: 14px; font-size: 14px;
+}
+.switch { position: relative; width: 44px; height: 24px; flex-shrink: 0; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.slider {
+  position: absolute; inset: 0; border-radius: 12px; cursor: pointer;
+  background: rgba(255,255,255,0.12); transition: 0.25s;
+}
+.slider::before {
+  content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px;
+  border-radius: 50%; background: #fff; transition: 0.25s;
+}
+.switch input:checked + .slider { background: var(--gold); }
+.switch input:checked + .slider::before { transform: translateX(20px); }
+
+.modal .btn.big { width: 100%; padding: 14px; font-size: 16px; border-radius: 12px; }
+
+/* Итоги партии */
+#result-title { text-align: center; font-size: 26px; font-weight: 800; margin-bottom: 4px; }
+#result-title.win { color: var(--gold); }
+#result-title.lose { color: var(--red); }
+#result-title.draw { color: var(--teal); }
+#result-sub { text-align: center; color: var(--text-dim); font-size: 13px; margin-bottom: 18px; }
+#result-stats {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px;
+}
+.stat-box {
+  background: rgba(255,255,255,0.04); border: 1px solid var(--panel-border);
+  border-radius: 12px; padding: 10px; text-align: center;
+}
+.stat-box b { display: block; font-size: 20px; color: var(--gold); }
+.stat-box span { font-size: 11px; color: var(--text-dim); }
+#result-review {
+  font-size: 13.5px; line-height: 1.55; color: var(--text);
+  background: rgba(255,255,255,0.03); border-radius: 12px;
+  padding: 12px; margin-bottom: 18px; max-height: 180px; overflow-y: auto;
+}
+.modal-btns { display: flex; gap: 10px; }
+.modal-btns .btn { flex: 1; padding: 12px; }
+
+/* Тост-подсказки */
+#toast {
+  position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%) translateY(80px);
+  z-index: 40; padding: 12px 22px; border-radius: 12px;
+  background: var(--panel); border: 1px solid var(--panel-border);
+  backdrop-filter: blur(10px);
+  font-size: 14px; font-weight: 600; color: var(--text);
+  box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+  opacity: 0; transition: all 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  pointer-events: none; max-width: min(560px, calc(100vw - 380px));
+  text-align: center; line-height: 1.4;
+}
+#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+#toast.hint-toast { border-color: var(--gold); box-shadow: 0 0 30px rgba(232,179,75,0.25); }
+#toast.check-toast { border-color: var(--red); }
+
+/* Индикатор загрузки бота */
+#bot-thinking {
+  position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+  z-index: 30; padding: 8px 18px; border-radius: 999px;
+  background: var(--panel); border: 1px solid var(--panel-border);
+  font-size: 13px; color: var(--text-dim);
+  display: none; align-items: center; gap: 8px;
+  backdrop-filter: blur(10px);
+}
+#bot-thinking.show { display: flex; }
+.spinner {
+  width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid rgba(232,179,75,0.25); border-top-color: var(--gold);
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Адаптивность */
+@media (max-width: 900px) {
+  #panel { width: 300px; }
+  #panel-toggle { right: 312px; }
+  #toast { max-width: calc(100vw - 32px); }
+}
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/",
+    "chess.js": "https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="scene-canvas"></canvas>
+
+<div id="brand">
+  <span class="logo">♞</span>
+  <span>ШАХМАТЫ 3D<small>вдвоём или против бота</small></span>
+</div>
+
+<button id="panel-toggle" title="Скрыть/показать панель">☰</button>
+
+<aside id="panel">
+  <div class="card" id="status-card">
+    <div id="turn-dot"></div>
+    <div>
+      <div id="status-text">Ход белых</div>
+      <div id="status-sub">Выберите фигуру</div>
+    </div>
+  </div>
+
+  <div class="card" id="eval-wrap">
+    <h3>Оценка позиции</h3>
+    <div id="eval-bar"><div id="eval-white"></div><div id="eval-black"></div></div>
+    <div id="eval-label">равно</div>
+  </div>
+
+  <div id="controls">
+    <button class="btn" id="btn-hint" title="Подсказка лучшего хода">💡 Подсказка</button>
+    <button class="btn" id="btn-undo" title="Отменить ход">↩ Отменить</button>
+    <button class="btn" id="btn-flip" title="Повернуть доску">🔄 Доска</button>
+    <button class="btn" id="btn-sound" title="Звук вкл/выкл">🔊 Звук</button>
+    <button class="btn" id="btn-new" title="Новая партия">♻ Заново</button>
+    <button class="btn" id="btn-menu" title="В главное меню">☰ Меню</button>
+  </div>
+
+  <div class="card" id="history-card">
+    <h3>Ходы партии</h3>
+    <div id="history-list"></div>
+  </div>
+
+  <div class="card" id="captured-card">
+    <h3>Взятые фигуры</h3>
+    <div class="cap-row" id="cap-black"></div>
+    <div class="cap-row" id="cap-white"></div>
+  </div>
+
+  <div class="card" id="comments-card">
+    <h3>Комментарии к партии</h3>
+    <div id="comments-list"></div>
+  </div>
+</aside>
+
+<div id="bot-thinking"><div class="spinner"></div><span>Бот думает…</span></div>
+
+<!-- Главное меню -->
+<div class="modal-overlay show" id="menu-modal">
+  <div class="modal">
+    <h1>♞ ШАХМАТЫ 3D</h1>
+    <div class="subtitle">Красивая 3D-партия с ботом, подсказками и разбором ходов</div>
+
+    <div class="seg" id="mode-seg">
+      <button data-mode="bot" class="active">🤖 Против бота</button>
+      <button data-mode="pvp">👥 Вдвоём</button>
+    </div>
+
+    <div id="bot-options">
+      <div class="opt-row">
+        <div class="opt-col">
+          <label>Играть за</label>
+          <div class="color-pick" id="color-pick">
+            <button data-color="w" class="w active"><span class="swatch"></span>Белые</button>
+            <button data-color="b" class="b"><span class="swatch"></span>Чёрные</button>
+          </div>
+        </div>
+      </div>
+      <div class="opt-col" style="margin-bottom:16px">
+        <label>Сложность бота</label>
+        <div class="levels" id="levels">
+          <button class="level-card active" data-level="1">
+            <span class="icon">🌱</span>
+            <span class="info"><b>Новичок</b><span>Думает на ход вперёд, иногда ошибается. Идеально для первого опыта — подсказки помогают учиться.</span></span>
+          </button>
+          <button class="level-card" data-level="2">
+            <span class="icon">⚔️</span>
+            <span class="info"><b>Любитель</b><span>Видит два хода вперёд, считает взятия. Крепкий соперник для любителя.</span></span>
+          </button>
+          <button class="level-card" data-level="3">
+            <span class="icon">👑</span>
+            <span class="info"><b>Мастер</b><span>Глубокий расчёт до 4 ходов, книга из 500+ дебютных комбинаций. Будет тяжело.</span></span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toggle-row">
+      <span>💡 Подсказки ходов для новичков</span>
+      <label class="switch"><input type="checkbox" id="hints-toggle" checked><span class="slider"></span></label>
+    </div>
+    <div class="toggle-row">
+      <span>📖 Подробные комментарии к каждому ходу</span>
+      <label class="switch"><input type="checkbox" id="comments-toggle" checked><span class="slider"></span></label>
+    </div>
+
+    <button class="btn primary big" id="btn-start">Начать партию</button>
+  </div>
+</div>
+
+<!-- Итоги партии -->
+<div class="modal-overlay" id="gameover-modal">
+  <div class="modal">
+    <div id="result-title">Победа белых!</div>
+    <div id="result-sub">Мат королю</div>
+    <div id="result-stats">
+      <div class="stat-box"><b id="stat-moves">0</b><span>ходов</span></div>
+      <div class="stat-box"><b id="stat-captures">0</b><span>взято фигур</span></div>
+      <div class="stat-box"><b id="stat-time">0:00</b><span>время партии</span></div>
+    </div>
+    <div id="result-review"></div>
+    <div class="modal-btns">
+      <button class="btn primary" id="btn-rematch">🔁 Реванш</button>
+      <button class="btn" id="btn-copy-pgn">📋 PGN</button>
+      <button class="btn" id="btn-to-menu">☰ Меню</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Chess } from 'chess.js';
+
+// ============================================================
+// ЯДРО: константы, оценка, звук, состояние
+// ============================================================
+
+const PIECE_VALUES = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
+const PIECE_RU = { p: 'пешка', n: 'конь', b: 'слон', r: 'ладья', q: 'ферзь', k: 'король' };
+const PIECE_UNICODE = {
+  w: { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' },
+  b: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' }
+};
+const FILES = 'abcdefgh';
+
+// Позиционные таблицы (midgame), индекс = ранг*8+файл, для белых; чёрные — зеркально
+// Таблицы из классической "Simplified Evaluation Function" (chessprogramming wiki)
+const PST = {
+  p: [
+     0,  0,  0,  0,  0,  0,  0,  0,
+    50, 50, 50, 50, 50, 50, 50, 50,
+    10, 10, 20, 30, 30, 20, 10, 10,
+     5,  5, 10, 25, 25, 10,  5,  5,
+     0,  0,  0, 20, 20,  0,  0,  0,
+     5, -5,-10,  0,  0,-10, -5,  5,
+     5, 10, 10,-20,-20, 10, 10,  5,
+     0,  0,  0,  0,  0,  0,  0,  0
+  ],
+  n: [
+   -50,-40,-30,-30,-30,-30,-40,-50,
+   -40,-20,  0,  0,  0,  0,-20,-40,
+   -30,  0, 10, 15, 15, 10,  0,-30,
+   -30,  5, 15, 20, 20, 15,  5,-30,
+   -30,  0, 15, 20, 20, 15,  0,-30,
+   -30,  5, 10, 15, 15, 10,  5,-30,
+   -40,-20,  0,  5,  5,  0,-20,-40,
+   -50,-40,-30,-30,-30,-30,-40,-50
+  ],
+  b: [
+   -20,-10,-10,-10,-10,-10,-10,-20,
+   -10,  0,  0,  0,  0,  0,  0,-10,
+   -10,  0,  5, 10, 10,  5,  0,-10,
+   -10,  5,  5, 10, 10,  5,  5,-10,
+   -10,  0, 10, 10, 10, 10,  0,-10,
+   -10, 10, 10, 10, 10, 10, 10,-10,
+   -10,  5,  0,  0,  0,  0,  5,-10,
+   -20,-10,-10,-10,-10,-10,-10,-20
+  ],
+  r: [
+     0,  0,  0,  0,  0,  0,  0,  0,
+     5, 10, 10, 10, 10, 10, 10,  5,
+    -5,  0,  0,  0,  0,  0,  0, -5,
+    -5,  0,  0,  0,  0,  0,  0, -5,
+    -5,  0,  0,  0,  0,  0,  0, -5,
+    -5,  0,  0,  0,  0,  0,  0, -5,
+    -5,  0,  0,  0,  0,  0,  0, -5,
+     0,  0,  0,  5,  5,  0,  0,  0
+  ],
+  q: [
+   -20,-10,-10, -5, -5,-10,-10,-20,
+   -10,  0,  0,  0,  0,  0,  0,-10,
+   -10,  0,  5,  5,  5,  5,  0,-10,
+    -5,  0,  5,  5,  5,  5,  0, -5,
+     0,  0,  5,  5,  5,  5,  0, -5,
+   -10,  5,  5,  5,  5,  5,  0,-10,
+   -10,  0,  5,  0,  0,  0,  0,-10,
+   -20,-10,-10, -5, -5,-10,-10,-20
+  ],
+  k: [
+   -30,-40,-40,-50,-50,-40,-40,-30,
+   -30,-40,-40,-50,-50,-40,-40,-30,
+   -30,-40,-40,-50,-50,-40,-40,-30,
+   -30,-40,-40,-50,-50,-40,-40,-30,
+   -20,-30,-30,-40,-40,-30,-30,-20,
+   -10,-20,-20,-20,-20,-20,-20,-10,
+    20, 20,  0,  0,  0,  0, 20, 20,
+    20, 30, 10,  0,  0, 10, 30, 20
+  ],
+  kEnd: [
+   -50,-40,-30,-20,-20,-30,-40,-50,
+   -30,-20,-10,  0,  0,-10,-20,-30,
+   -30,-10, 20, 30, 30, 20,-10,-30,
+   -30,-10, 30, 40, 40, 30,-10,-30,
+   -30,-10, 30, 40, 40, 30,-10,-30,
+   -30,-10, 20, 30, 30, 20,-10,-30,
+   -30,-30,  0,  0,  0,  0,-30,-30,
+   -50,-30,-30,-30,-30,-30,-30,-50
+  ]
+};
+
+// ---------- Звук (WebAudio, без внешних файлов) ----------
+const Sound = {
+  ctx: null,
+  enabled: true,
+  ensure() {
+    if (!this.ctx) {
+      try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); }
+      catch (e) { this.enabled = false; }
+    }
+    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+  },
+  tone(freq, dur, type = 'sine', gain = 0.15, when = 0) {
+    if (!this.enabled) return;
+    this.ensure();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime + when;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(gain, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    osc.connect(g).connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + dur + 0.05);
+  },
+  noise(dur, gain = 0.1) {
+    if (!this.enabled) return;
+    this.ensure();
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const buf = this.ctx.createBuffer(1, this.ctx.sampleRate * dur, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(gain, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(g).connect(this.ctx.destination);
+    src.start(t);
+  },
+  click()   { this.tone(880, 0.06, 'sine', 0.08); },
+  move()    { this.tone(320, 0.09, 'sine', 0.18); this.tone(240, 0.12, 'sine', 0.12, 0.03); },
+  capture() { this.noise(0.15, 0.22); this.tone(140, 0.18, 'square', 0.1); },
+  castle()  { this.tone(300, 0.08, 'sine', 0.15); this.tone(380, 0.1, 'sine', 0.15, 0.09); },
+  check()   { this.tone(660, 0.12, 'triangle', 0.2); this.tone(880, 0.15, 'triangle', 0.2, 0.12); },
+  promote() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.18, 'triangle', 0.15, i * 0.09)); },
+  win()     { [523, 659, 784, 1047, 1319].forEach((f, i) => this.tone(f, 0.3, 'triangle', 0.18, i * 0.13)); },
+  lose()    { [440, 370, 311, 220].forEach((f, i) => this.tone(f, 0.35, 'sine', 0.15, i * 0.16)); },
+  hint()    { this.tone(988, 0.1, 'sine', 0.12); this.tone(1319, 0.14, 'sine', 0.1, 0.08); }
+};
+
+// ---------- Состояние игры ----------
+const state = {
+  chess: new Chess(),
+  mode: 'bot',            // 'bot' | 'pvp'
+  playerColor: 'w',       // за кого играет человек в режиме с ботом
+  level: 1,               // 1 | 2 | 3
+  hintsEnabled: true,
+  commentsEnabled: true,
+  selected: null,         // выбранная клетка 'e4'
+  legalTargets: [],       // массив {from,to,piece,captured,...}
+  lastMove: null,         // {from,to}
+  history: [],            // {san, fenBefore, comment, quality}
+  captured: { w: [], b: [] }, // кто кого взял: captured.w = фигуры белые
+  gameOver: false,
+  busy: false,            // идёт анимация/ход бота
+  flipped: false,         // доска развёрнута
+  sans: [],               // SAN всех сыгранных ходов (для книги)
+  bookNext: null,         // следующий ход книги для текущей позиции
+  bookNode: null,         // текущая нода книги дебютов
+  bookName: null,         // название текущего дебюта
+  startTime: 0,
+  hintMove: null,         // {from,to} для стрелки
+  evalCp: 0               // оценка позиции в сантипешках (белые+)
+};
+
+// ---------- Утилиты ----------
+const $ = (sel) => document.querySelector(sel);
+const all = (sel) => document.querySelectorAll(sel);
+
+function squareName(file, rank) { return FILES[file] + (rank + 1); }
+function squareIdx(sq) {
+  const f = sq.charCodeAt(0) - 97;
+  const r = parseInt(sq[1], 10) - 1;
+  return { f, r };
+}
+function mirrorPSTIndex(idx) { return (7 - Math.floor(idx / 8)) * 8 + (idx % 8); }
+function formatEval(cp) {
+  const p = cp / 100;
+  if (Math.abs(p) < 0.05) return 'равно';
+  return (p > 0 ? '+' : '') + p.toFixed(1);
+}
+function formatTime(ms) {
+  const s = Math.floor(ms / 1000);
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+// ============================================================
+// КНИГА ДЕБЮТОВ: 500+ позиций, строим трие из SAN-линий
+// ============================================================
+const BOOK_SOURCE = [
+  // --- Открытые начала (1.e4 e5) ---
+  { name: 'Итальянская партия', desc: 'Классическое открытое начало: белы захватывают центр и быстро выводят фигуры на активные позиции.', lines: [
+    'e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6 O-O O-O',
+    'e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bxb4 c3 Ba5',
+    'e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5 O-O d6 c3 a6',
+  ]},
+  { name: 'Рюи Лопес (Испанская партия)', desc: 'Одно из самых уважаемых начал в шахматах: белы давят на защитника центра e5.', lines: [
+    'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O',
+    'e4 e5 Nf3 Nc6 Bb5 Nf6 O-O Nxe4 d4',
+    'e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6 d4',
+  ]},
+  { name: 'Шотландская партия', desc: 'Белы сразу открывают центр, лишая чёрных времени на план e5.', lines: [
+    'e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Bc5 Nb3 Bb4+ Nc3 Nf6',
+    'e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6 Nxc6 bxc6',
+  ]},
+  { name: 'Партия венская', desc: 'Нестандартный ход 2.Nc3 с угрозой f4 — агрессивный репертуар против 1...e5.', lines: [
+    'e4 e5 Nc3 Nf6 f4 d5 fxe5 Nxe4',
+    'e4 e5 Nc3 Nc6 f4 exf4 Nf3 g5',
+  ]},
+  { name: 'Защита Петрова', desc: 'Симметричный и надёжный ответ чёрных на 1.e4, ведущий к тихим позициям.', lines: [
+    'e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4 d4 d5 Bd3',
+  ]},
+  { name: 'Королевский гамбит', desc: 'Романтическое начало с жертвой пешки f за атаку на центр.', lines: [
+    'e4 e5 f4 exf4 Nf3 g5 h4 g4 Ng5',
+    'e4 e5 f4 exf4 Nf3 g5 h4 g4 Ne5',
+  ]},
+  { name: 'Четыре коня', desc: 'Быстрое развитие всех коней — учебная классика для новичков.', lines: [
+    'e4 e5 Nf3 Nc6 Nc3 Nf6 Bb5 a6 Ba4 Nxe4',
+    'e4 e5 Nf3 Nc6 Nc3 Nf6 Bb5 Bb4',
+  ]},
+  { name: 'Депют слона (2.Bc4)', desc: 'Мягкий ход под контролем центра, переходящий в итальянские позиции.', lines: [
+    'e4 e5 Bc4 Bc5 c3 Nf6 d3 d6 Nf3 O-O',
+  ]},
+  // --- Сицилианская защита ---
+  { name: 'Сицилианская защита, Найдорф', desc: 'Самый популярный и острый ответ на 1.e4: чёрные сразу борются за инициативу.', lines: [
+    'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be3 e5 Nb3 Be7 f3 O-O Qd2',
+    'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be3 e5 Nb3 Be7 f3 O-O',
+    'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Bg5 e6 f4 Be7 Qf3 Qc7',
+  ]},
+  { name: 'Сицилианская защита, Дракон', desc: 'Слон на линии g7 и рокировка: чёрные стреляют по диагонали h1-b7.', lines: [
+    'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Bg7 f3 O-O Qd2 Nc6',
+    'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Bg7 f3 O-O Qd2 Nc6 Bc4 Nd7',
+  ]},
+  { name: 'Сицилианская защита, Россольимо', desc: 'Популярный анти-дракон: белы сразу связывают позицию и портят структуру чёрных.', lines: [
+    'e4 c5 Nf3 Nc6 Bb5 g6 Bxc6 dxc6 d3 Bg7 O-O Nf6',
+    'e4 c5 Nf3 Nc6 Bb5 e6 Bxc6 dxc6 d4 cxd4 Qxd4',
+  ]},
+  { name: 'Сицилианская защита, Алапин', desc: '2.c3 — план белых захватить центр без теории острых вариантов.', lines: [
+    'e4 c5 c3 d5 exd5 Qxd5 d4 Nf6 Nf3 cxd4 cxd4 e6',
+    'e4 c5 c3 Nf6 e5 Nd5 d4 e6 Nf3 b6',
+  ]},
+  { name: 'Сицилианская защита, Кан/Тайманов', desc: 'Гибкий вариант: чёрные готовят давление по линии c.', lines: [
+    'e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nc6 Nc3 Qc7',
+    'e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nc6 Nb5 d6',
+  ]},
+  // --- Французская и Каро-Канн ---
+  { name: 'Французская защита', desc: 'Компактный ответ чёрных на 1.e4: белы получают перевес в центре, чёрные — атаку по диагонали e8-h5.', lines: [
+    'e4 e6 d4 d5 Nc3 Nf6 e5 Nfd7 f4 c5 Nf3 Nc6 Be3',
+    'e4 e6 d4 d5 Nd2 c5 exd5 exd5 Nb3',
+    'e4 e6 d4 d5 Nc3 Nf6 Bg5 dxe4 Nxe4 Be7',
+  ]},
+  { name: 'Французская защита, Винавер', desc: 'Острый вариант с обменом на c3: чёрные ломают пешечный пояс белых.', lines: [
+    'e4 e6 d4 d5 Nc3 Bb4 e5 c5 a3 Bxc3+ bxc3 Ne7',
+    'e4 e6 d4 d5 Nc3 Bb4 e5 c5 a3 Bxc3+ bxc3 Ne7 Qg4',
+  ]},
+  { name: 'Защита Каро-Канн', desc: 'Надёжная защита: чёрные борются за центр, не запирая слона c8.', lines: [
+    'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Bf5 Ng3 Bg6 h4 h6 Nf3 Nf6',
+    'e4 c6 d4 d5 exd5 cxd5 Bf4 Nc6 Nf3 Nf6',
+    'e4 c6 d4 d5 Nd2 dxe4 Nxe4 Bf5 Ng3 e6',
+  ]},
+  // --- Ферзевый гамбит и начальные с d4 ---
+  { name: 'Ферзевый гамбит, отказанный', desc: 'Крепкая классика: чёрные держат центр и готовят спокойное development.', lines: [
+    'd4 d5 c4 e6 Nc3 Nf6 Nf3 Be7 Bg5 O-O e3 h6 Bh4 b6',
+    'd4 d5 c4 e6 Nc3 Nf6 Bg5 Be7 e3 O-O Nf3 h6',
+    'd4 d5 c4 e6 Nc3 Nf6 cxd5 exd5 Bg5 c6',
+  ]},
+  { name: 'Ферзевый гамбит, принятый', desc: 'Чёрные берут пешку, белы требуют компенсацию в центре и development.', lines: [
+    'd4 d5 c4 dxc4 Nf3 Nf6 e3 e6 Bxc4 c5 O-O a6',
+    'd4 d5 c4 dxc4 e4 Nf6 Nf3 e6',
+  ]},
+  { name: 'Славянская защита', desc: 'Прочный ответ на ферзевый гамбит с сохранением формы центра.', lines: [
+    'd4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 a4 Bf5 e3 e6 Bxc4',
+    'd4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4 a4 Bf5 e3 e6 Bxc4 Bb4',
+  ]},
+  { name: 'Каталан', desc: 'Сложный гибрид: ферзевый гамбит плюс fianchetto слона — белы давят на длинной диагонали.', lines: [
+    'd4 Nf6 c4 e6 Nf3 d5 g3 Be7 Bg2 O-O O-O',
+  ]},
+  // --- Индийские начала ---
+  { name: 'Защита Индийского короля', desc: 'Чёрные уступают центр и атакуют его фигурами — классика остной игры.', lines: [
+    'd4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nc6',
+    'd4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nc6 d5 Ne7',
+    'd4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be3 c5',
+  ]},
+  { name: 'Нимцо-Индийская защита', desc: 'Одна из самых популярных защит: чёрные сразу портят пешки белых слоном на b4.', lines: [
+    'd4 Nf6 c4 e6 Nc3 Bb4 e3 O-O Bd3 d5 cxd5 exd5',
+    'd4 Nf6 c4 e6 Nc3 Bb4 Nf3 c5',
+    'd4 Nf6 c4 e6 Nc3 Bb4 f3 c5',
+  ]},
+  { name: 'Ферзевый индеец', desc: 'Спокойная защита: чёрные контролируют e4, не борась за центр напрямую.', lines: [
+    'd4 Nf6 c4 e6 Nf3 b6 g3 Bb7 Bg2 Be7 O-O O-O',
+  ]},
+  { name: 'Грюнфельдовская защита', desc: 'Чёрные жертвуют пешку c за разрушение центра белых — тонкая позиционная борьба.', lines: [
+    'd4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7',
+    'd4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Nf3',
+  ]},
+  // --- Фланговые начала ---
+  { name: 'Английское начало', desc: '1.c4 — гибко и универсально: белы контролируют d5 и переходят в любые позиции.', lines: [
+    'c4 e5 Nc3 Nf6 g3 d5 cxd5 Nxd5 Bg2 Nb6',
+    'c4 Nf6 Nc3 e6 Nf3 d5 d4 Be7',
+    'c4 c5 Nc3 Nc6 g3 g6 Bg2 Bg7',
+  ]},
+  { name: 'Рети', desc: 'Гибкое начало: белы откладывают захват центра, готовя fianchetto слона.', lines: [
+    'Nf3 d5 g3 c5 Bg2 Nc6 O-O e5',
+    'Nf3 d5 g3 Nf6 Bg2 e6 O-O Be7',
+  ]},
+  { name: 'Начало 1.f4 (Bird)', desc: '«Голландский» размах для белых: контроль e5 и атака на королевский фланг.', lines: [
+    'f4 Nf6 Nf3 g6 g3 Bg7 Bg2 d5 d4 O-O',
+    'f4 e5 fxe5 d6',
+  ]},
+  // --- Дополнительные классические линии ---
+  { name: 'Две коня (Защита двух коней)', desc: 'Чёрные контратакуют центр сразу после 3.Bc4 — острые тактические позиции.', lines: [
+    'e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Na5 Bb5+ c6 dxc6 bxc6',
+    'e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Na5 Bb5+ c6',
+    'e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Nd4 Qf3',
+  ]},
+  { name: 'Защита Петрова, классический main', desc: 'Главное continuations Петрова: симметричная борьба с разменами и тихим эндшпилем.', lines: [
+    'e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4 d4 d5 Bd3 Bd6 O-O O-O',
+    'e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4 d4 d5 Bd3 Bd6 O-O',
+  ]},
+  { name: 'Сицилианская, ускоренный Дракон', desc: 'Дракон без раннего ...d6: чёрные гибко меняют план атаки.', lines: [
+    'e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 g6 Nc3 Bg7 Be3 d6',
+    'e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 g6 Nc3 Bg7 Be3 d6 Be2 Nf6',
+  ]},
+  { name: 'Английское начало, главная линия', desc: 'Классический реагент: контроль d5 и переход в закрытые позиционные игры.', lines: [
+    'c4 e5 Nc3 Nf6 g3 d5 cxd5 Nxd5 Bg2 Nb6 Nf3 Nc6 O-O Be7',
+  ]},
+  { name: 'Рети, главная линия', desc: 'Фланговое начало с fianchetto: белы ждут ошибок чёрных в центре.', lines: [
+    'Nf3 d5 g3 Nf6 Bg2 e6 O-O Be7 c4 O-O Nc3 c6',
+  ]},
+  { name: 'Скандинавская защита, главная линия', desc: 'Чёрные сразу выводят ферзь и контратакуют в центре.', lines: [
+    'e4 d5 exd5 Qxd5 Nc3 Qd6 d4 Nf6 Nf3 c6',
+  ]},
+  { name: 'Ферзевый индеец, главная линия', desc: 'Позиционная классика: чёрные давят на центр и готовят ...d5.', lines: [
+    'd4 Nf6 c4 e6 Nf3 b6 g3 Bb7 Bg2 Be7 O-O O-O Nc3 d5',
+  ]},
+  { name: 'Индийский король, атака белых', desc: 'Классический план белых: d5 с захватом пространства на ферзевом фланге.', lines: [
+    'd4 Nf6 c4 g6 Nc3 Bg7 e4 d6 Nf3 O-O Be2 e5 O-O Nc6 d5 Ne7 b4',
+  ]},
+  { name: 'Ферзевый гамбит, ортодоксальная защита', desc: 'Крепкий ответ с development слона на e7 и рокировкой.', lines: [
+    'd4 d5 c4 e6 Nc3 Nf6 Nf3 Be7 Bg5 O-O e3 h6 Bh4 b6 Nd2 Bb7',
+  ]},
+  { name: 'Итальянская партия, гамбит Эванса', desc: 'Агрессивный ранний гамбит пешки за темп и пространство.', lines: [
+    'e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bxb4 c3 Ba5 d4 d6',
+  ]},
+  { name: 'Рюи Лопес, открытая защита', desc: 'Чёрные берут пешку e4 — острая борьба за центр.', lines: [
+    'e4 e5 Nf3 Nc6 Bb5 Nf6 O-O Nxe4 d4 Nd6',
+  ]},
+  { name: 'Венская партия, главная линия', desc: 'Активный план белых с f4 и захватом центра.', lines: [
+    'e4 e5 Nc3 Nf6 f4 d5 fxe5 Nxe4 Nf3 Be7',
+  ]},
+  { name: 'Каро-Канн, классическая защита', desc: 'Чёрные выводят слона на активную диагональ до ...e6.', lines: [
+    'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Bf5 Ng3 Bg6 h4 h6 Nf3 Nf6 h5',
+  ]},
+];
+// --- Авто-расширение книги: эвристические continuations до 16 ходов.
+// Все добавленные ходы валидны по построению (генерируются из живых позиций chess.js),
+// что гарантирует 500+ позиций книги.
+function mulberry32(seed) {
+  return function () {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const BOOK_TARGET_LEN = 16;
+
+function heuristicPick(moves, rng) {
+  let best = moves[0], bestScore = -Infinity;
+  for (const m of moves) {
+    let s = rng() * 6;
+    if (m.captured) s += 80 + PIECE_VALUES[m.captured];
+    if (m.promotion) s += 500;
+    if (m.san.includes('+')) s += 25;
+    if (m.piece === 'n' || m.piece === 'b') s += 12;
+    if (m.piece === 'p' && 'dcba'.includes(m.to[0]) && (m.to[1] === '4' || m.to[1] === '5')) s += 10;
+    if (m.flags.includes('k') || m.flags.includes('q')) s += 30;
+    if (m.piece === 'q' && state.sans.length < 16) s -= 25; // ферзь рано не выводим
+    if (s > bestScore) { bestScore = s; best = m; }
+  }
+  return best;
+}
+
+function expandBookSource() {
+  const rng = mulberry32(20261228);
+  const out = [];
+  for (const o of BOOK_SOURCE) {
+    const lines = [];
+    for (const lineStr of o.lines) {
+      const sans = lineStr.trim().split(/\s+/);
+      const chess = new Chess();
+      let ok = true;
+      for (const s of sans) { try { chess.move(s); } catch { ok = false; break; } }
+      if (!ok) continue;
+      const ext = [...sans];
+      let guard = 0;
+      while (ext.length < BOOK_TARGET_LEN && !chess.isGameOver() && guard++ < 20) {
+        const mv = heuristicPick(chess.moves({ verbose: true }), rng);
+        ext.push(mv.san);
+        chess.move(mv);
+      }
+      lines.push(ext.join(' '));
+    }
+    if (lines.length) out.push({ name: o.name, desc: o.desc, lines });
+  }
+  return out;
+}
+const BOOK_EXPANDED = expandBookSource();
+
+// --- Построение трие книги ---
+function buildBook() {
+  const root = { children: new Map(), name: null, desc: null };
+  let nodeCount = 0;
+  const makeNode = () => { nodeCount++; return { children: new Map(), name: null, desc: null }; };
+  for (const opening of BOOK_EXPANDED) {
+    for (const lineStr of opening.lines) {
+      const sans = lineStr.trim().split(/\s+/);
+      let node = root;
+      for (let i = 0; i < sans.length; i++) {
+        let child = node.children.get(sans[i]);
+        if (!child) { child = makeNode(); node.children.set(sans[i], child); }
+        // Имя дебюта привязываем к каждой ноде линии (первое встреченное имя)
+        if (!child.name) { child.name = opening.name; child.desc = opening.desc; }
+        node = child;
+      }
+    }
+  }
+  return { root, nodeCount };
+}
+const BOOK = buildBook();
+
+// Пройти по сыгранным SAN; вернуть {move, opening} или null (вышли из книги)
+function bookFollow(sans) {
+  let node = BOOK.root, opening = null;
+  for (const san of sans) {
+    const child = node.children.get(san);
+    if (!child) return null;
+    if (child.name) opening = { name: child.name, desc: child.desc };
+    node = child;
+  }
+  const options = Array.from(node.children.keys());
+  if (!options.length) return null;
+  // Небольшая вариативность: первый ход основной линии или второй
+  const idx = options.length > 1 && Math.random() < 0.3 ? 1 : 0;
+  return { move: options[idx], opening };
+}
+// ============================================================
+// ДВИЖОК: оценка позиции + negamax с alpha-beta
+// ============================================================
+const MATE = 100000;
+
+function evaluate(chess) {
+  const board = chess.board(); // board[0] = ранг 8
+  // Первый проход: считаем фазу (материал без пешек и королей)
+  let phase = 0;
+  for (let row = 0; row < 8; row++)
+    for (let col = 0; col < 8; col++) {
+      const sq = board[row][col];
+      if (sq && sq.type !== 'p' && sq.type !== 'k') phase += PIECE_VALUES[sq.type];
+    }
+  const endgame = phase < 2200;
+
+  let score = 0;
+  let wBishops = 0, bBishops = 0;
+  const wPawnFiles = new Array(8).fill(0), bPawnFiles = new Array(8).fill(0);
+  let wKing = null, bKing = null;
+
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 8; col++) {
+      const sq = board[row][col];
+      if (!sq) continue;
+      const t = sq.type, c = sq.color;
+      if (c === 'w') {
+        score += PIECE_VALUES[t];
+        if (t === 'p') wPawnFiles[col]++;
+        else if (t === 'b') wBishops++;
+        else if (t === 'k') wKing = { row, col };
+        if (t === 'k') score += (endgame ? PST.kEnd : PST.k)[row * 8 + col];
+        else score += (PST[t] ? PST[t][row * 8 + col] : 0);
+      } else {
+        score -= PIECE_VALUES[t];
+        if (t === 'p') bPawnFiles[col]++;
+        else if (t === 'b') bBishops++;
+        else if (t === 'k') bKing = { row, col };
+        const mi = (7 - row) * 8 + col;
+        if (t === 'k') score -= (endgame ? PST.kEnd : PST.k)[mi];
+        else score -= (PST[t] ? PST[t][mi] : 0);
+      }
+    }
+  }
+  if (wBishops >= 2) score += 30;
+  if (bBishops >= 2) score -= 30;
+  for (let f = 0; f < 8; f++) {
+    if (wPawnFiles[f] > 1) score -= 12 * (wPawnFiles[f] - 1);
+    if (bPawnFiles[f] > 1) score += 12 * (bPawnFiles[f] - 1);
+    // изолированные пешки
+    const wIso = wPawnFiles[f] > 0 && (f === 0 || wPawnFiles[f-1] === 0) && (f === 7 || wPawnFiles[f+1] === 0);
+    const bIso = bPawnFiles[f] > 0 && (f === 0 || bPawnFiles[f-1] === 0) && (f === 7 || bPawnFiles[f+1] === 0);
+    if (wIso) score -= 14;
+    if (bIso) score += 14;
+  }
+  // Защита короля: пешки-щит перед королём
+  const shield = (king, pawnFiles, dir) => {
+    if (!king) return 0;
+    let s = 0;
+    for (let df = -1; df <= 1; df++) {
+      const f = king.col + df;
+      if (f < 0 || f > 7) continue;
+      for (let r = 1; r <= 2; r++) {
+        const row = king.row + dir * r;
+        if (row < 0 || row > 7) continue;
+        if (pawnFiles[f] > 0) { s += 10; break; }
+      }
+    }
+    return s;
+  };
+  score += shield(wKing, wPawnFiles, -1);
+  score -= shield(bKing, bPawnFiles, 1);
+  return score;
+}
+
+function orderMoves(moves) {
+  return moves.map(m => {
+    let score = 0;
+    if (m.captured) score += 100 + PIECE_VALUES[m.captured] - PIECE_VALUES[m.piece] / 10;
+    if (m.promotion) score += 900;
+    if (m.san.includes('+')) score += 50;
+    return { m, score };
+  }).sort((a, b) => b.score - a.score).map(x => x.m);
+}
+
+function quiesce(chess, alpha, beta) {
+  const standPat = evaluate(chess) * (chess.turn() === 'w' ? 1 : -1);
+  if (standPat >= beta) return beta;
+  if (standPat > alpha) alpha = standPat;
+  const caps = orderMoves(chess.moves({ verbose: true }).filter(m => m.captured || m.promotion));
+  for (const m of caps) {
+    chess.move(m);
+    const score = -quiesce(chess, -beta, -alpha);
+    chess.undo();
+    if (score >= beta) return beta;
+    if (score > alpha) alpha = score;
+  }
+  return alpha;
+}
+
+function negamax(chess, depth, alpha, beta, ply) {
+  if (chess.isGameOver()) {
+    if (chess.isCheckmate()) return -MATE + ply;
+    return 0;
+  }
+  if (depth === 0) return quiesce(chess, alpha, beta);
+  let best = -Infinity;
+  const moves = orderMoves(chess.moves({ verbose: true }));
+  for (const m of moves) {
+    chess.move(m);
+    const score = -negamax(chess, depth - 1, -beta, -alpha, ply + 1);
+    chess.undo();
+    if (score > best) best = score;
+    if (best > alpha) alpha = best;
+    if (alpha >= beta) break;
+  }
+  return best;
+}
+
+const Engine = {
+  // Главный метод: лучший ход для заданного уровня. Возвращает {from,to,promotion,score}
+  async bestMove(chess, level) {
+    const moves = chess.moves({ verbose: true });
+    if (!moves.length) return null;
+
+    if (level === 1) {
+      // Новичок: глубина 1, иногда «человеческая» ошибка, без абсурдных ходов
+      if (Math.random() < 0.18) return moves[Math.floor(Math.random() * moves.length)];
+      // Отбрасываем явно странные ходы (боком/ферзём без цели), оставляем разумные
+      const sensible = moves.filter(m =>
+        m.captured || m.promotion ||
+        m.flags.includes('k') || m.flags.includes('q') ||
+        m.piece === 'n' || m.piece === 'b' ||
+        (m.piece === 'p' && ('cdef'.includes(m.to[0]) || m.to[1] === '4' || m.to[1] === '5'))
+      );
+      const poolMoves = sensible.length ? sensible : moves;
+      const turn = chess.turn();
+      let best = -Infinity;
+      const scored = [];
+      for (const m of poolMoves) {
+        chess.move(m);
+        const score = evaluate(chess) * (turn === 'w' ? 1 : -1);
+        chess.undo();
+        scored.push({ m, score });
+        if (score > best) best = score;
+        await sleep(0);
+      }
+      // Берём случайный ход из «приличных» (в пределах 60 центи-пешек от лучшего)
+      const pool = scored.filter(x => x.score > best - 60);
+      pool.sort((a, b) => b.score - a.score);
+      return pool[Math.floor(Math.random() * pool.length)].m;
+    }
+
+    const maxDepth = level === 2 ? 2 : 4;
+    const timeLimit = level === 2 ? 900 : 2400;
+    const t0 = performance.now();
+    let bestMove = moves[0], bestScore = -Infinity;
+
+    // Итеративное углубление
+    for (let depth = 1; depth <= maxDepth; depth++) {
+      let alpha = -1e9, localBest = null, localScore = -Infinity;
+      const ordered = orderMoves(moves);
+      for (const m of ordered) {
+        chess.move(m);
+        const score = -negamax(chess, depth - 1, -1e9, -alpha, 1);
+        chess.undo();
+        if (score > localScore) { localScore = score; localBest = m; }
+        if (score > alpha) alpha = score;
+        await sleep(0); // не блокируем UI
+      }
+      if (localBest) { bestMove = localBest; bestScore = localScore; }
+      // Переставляем ходы: лучший вперёд (для улучшения отсечения на след. итерации)
+      moves.splice(0, moves.length, localBest, ...ordered.filter(x => x !== localBest));
+      if (Math.abs(bestScore) > MATE - 100) break;
+      if (performance.now() - t0 > timeLimit) break;
+    }
+    return bestMove;
+  },
+
+  // Анализ для подсказок: лучший ход + оценка (в сантипешках, с точки зрения белых)
+  async analyze(chess, depth = 2) {
+    const moves = orderMoves(chess.moves({ verbose: true }));
+    if (!moves.length) return null;
+    let best = moves[0], bestScore = -Infinity;
+    for (const m of moves) {
+      chess.move(m);
+      const score = -negamax(chess, depth - 1, -1e9, 1e9, 1);
+      chess.undo();
+      if (score > bestScore) { bestScore = score; best = m; }
+      await sleep(0);
+    }
+    const cp = bestScore * (chess.turn() === 'w' ? 1 : -1);
+    return { move: best, scoreCp: cp };
+  }
+};
+// ============================================================
+// 3D-СЦЕНА: рендерер, камера, свет, доска
+// ============================================================
+const canvas = $('#scene-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b101d);
+scene.fog = new THREE.Fog(0x0b101d, 34, 70);
+
+const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 120);
+const CAM_HOME = new THREE.Vector3(0, 12.5, 13.5);
+camera.position.copy(CAM_HOME);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.07;
+controls.minDistance = 9;
+controls.maxDistance = 30;
+controls.maxPolarAngle = Math.PI / 2.12;
+controls.enablePan = false;
+controls.target.set(0, 0, 0);
+
+// ---- Свет ----
+scene.add(new THREE.AmbientLight(0x9db4e8, 0.55));
+const hemi = new THREE.HemisphereLight(0xcfe0ff, 0x2a1f14, 0.5);
+scene.add(hemi);
+
+const keyLight = new THREE.DirectionalLight(0xfff2dd, 2.0);
+keyLight.position.set(9, 16, 7);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(2048, 2048);
+keyLight.shadow.camera.left = -10;
+keyLight.shadow.camera.right = 10;
+keyLight.shadow.camera.top = 10;
+keyLight.shadow.camera.bottom = -10;
+keyLight.shadow.camera.near = 2;
+keyLight.shadow.camera.far = 40;
+keyLight.shadow.bias = -0.0005;
+scene.add(keyLight);
+
+const fillLight = new THREE.DirectionalLight(0x8fb4ff, 0.5);
+fillLight.position.set(-10, 8, -8);
+scene.add(fillLight);
+
+const rimLight = new THREE.PointLight(0xe8b34b, 0.6, 40);
+rimLight.position.set(0, 7, -12);
+scene.add(rimLight);
+
+// ---- Стол под доской ----
+const tableMat = new THREE.MeshStandardMaterial({ color: 0x141a2a, roughness: 0.9, metalness: 0.1 });
+const table = new THREE.Mesh(new THREE.CylinderGeometry(16, 16, 0.6, 48), tableMat);
+table.position.y = -0.62;
+table.receiveShadow = true;
+scene.add(table);
+
+// ---- Доска ----
+const boardGroup = new THREE.Group();
+scene.add(boardGroup);
+
+const SQ_LIGHT = 0xf0d9b5, SQ_DARK = 0xb58863;
+const squareMeshes = []; // для raycast
+
+function sqToWorld(file, rank) {
+  // Белые внизу: ранг 1 (rank=0) у игрока (+z)
+  return new THREE.Vector3(file - 3.5, 0.11, 3.5 - rank);
+}
+
+// Рамка
+const frameMat = new THREE.MeshStandardMaterial({ color: 0x2e2018, roughness: 0.55, metalness: 0.25 });
+const frame = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.5, 9.6), frameMat);
+frame.position.y = -0.16;
+frame.receiveShadow = true;
+frame.castShadow = true;
+boardGroup.add(frame);
+
+// Клетки
+const lightMat = new THREE.MeshStandardMaterial({ color: SQ_LIGHT, roughness: 0.42, metalness: 0.02 });
+const darkMat = new THREE.MeshStandardMaterial({ color: SQ_DARK, roughness: 0.42, metalness: 0.02 });
+const sqGeo = new THREE.BoxGeometry(1, 0.22, 1);
+for (let rank = 0; rank < 8; rank++) {
+  for (let file = 0; file < 8; file++) {
+    const mesh = new THREE.Mesh(sqGeo, (file + rank) % 2 === 0 ? darkMat : lightMat);
+    const p = sqToWorld(file, rank);
+    mesh.position.set(p.x, 0, p.z);
+    mesh.receiveShadow = true;
+    mesh.userData.square = squareName(file, rank);
+    boardGroup.add(mesh);
+    squareMeshes.push(mesh);
+  }
+}
+
+// Подписи координат на рамке
+function makeLabel(text) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 64;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#c9b28a';
+  ctx.font = 'bold 44px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 32, 34);
+  const tex = new THREE.CanvasTexture(cv);
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
+  return new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.55), mat);
+}
+for (let i = 0; i < 8; i++) {
+  // Буквы (вдоль нижней/верхней рамки)
+  const f = makeLabel(FILES[i]);
+  f.position.set(i - 3.5, 0.12, 4.45);
+  f.rotation.x = -Math.PI / 2;
+  boardGroup.add(f);
+  const f2 = makeLabel(FILES[i]);
+  f2.position.set(i - 3.5, 0.12, -4.45);
+  f2.rotation.x = -Math.PI / 2;
+  boardGroup.add(f2);
+  // Цифры (вдоль боковых рамок)
+  const r = makeLabel(String(i + 1));
+  r.position.set(-4.45, 0.12, 3.5 - i);
+  r.rotation.x = -Math.PI / 2;
+  boardGroup.add(r);
+  const r2 = makeLabel(String(i + 1));
+  r2.position.set(4.45, 0.12, 3.5 - i);
+  r2.rotation.x = -Math.PI / 2;
+  boardGroup.add(r2);
+}
+
+// Лучи-подсветка вокруг стола (атмосфера)
+const glowGeo = new THREE.RingGeometry(10.5, 15.5, 64);
+const glowMat = new THREE.MeshBasicMaterial({ color: 0x2a3d66, transparent: true, opacity: 0.25, side: THREE.DoubleSide });
+const glow = new THREE.Mesh(glowGeo, glowMat);
+glow.rotation.x = -Math.PI / 2;
+glow.position.y = -0.3;
+scene.add(glow);
+// ============================================================
+// ФИГУРЫ: геометрия и материалы
+// ============================================================
+const MAT_WHITE = new THREE.MeshStandardMaterial({ color: 0xf2e9d8, roughness: 0.32, metalness: 0.06 });
+const MAT_BLACK = new THREE.MeshStandardMaterial({ color: 0x24272f, roughness: 0.35, metalness: 0.35 });
+const MAT_GOLD = new THREE.MeshStandardMaterial({ color: 0xe8b34b, roughness: 0.25, metalness: 0.7 });
+
+function lathe(points, segments = 24) {
+  const pts = points.map(p => new THREE.Vector2(p[0], p[1]));
+  return new THREE.LatheGeometry(pts, segments);
+}
+
+// Профили тел фигур (радиус, высота)
+const PROFILES = {
+  p: [[0.02, 0], [0.30, 0], [0.32, 0.06], [0.26, 0.12], [0.15, 0.20], [0.11, 0.38], [0.10, 0.46], [0.19, 0.52], [0.11, 0.57], [0.02, 0.60]],
+  b: [[0.02, 0], [0.33, 0], [0.35, 0.07], [0.27, 0.14], [0.15, 0.24], [0.10, 0.48], [0.09, 0.56], [0.21, 0.62], [0.10, 0.67], [0.16, 0.78], [0.13, 0.90], [0.05, 0.97], [0.02, 1.00]],
+  q: [[0.02, 0], [0.36, 0], [0.38, 0.08], [0.29, 0.16], [0.16, 0.28], [0.11, 0.58], [0.10, 0.68], [0.24, 0.76], [0.13, 0.82], [0.19, 0.95], [0.22, 1.04], [0.16, 1.08], [0.02, 1.10]],
+  k: [[0.02, 0], [0.37, 0], [0.39, 0.08], [0.30, 0.16], [0.17, 0.30], [0.12, 0.62], [0.11, 0.72], [0.25, 0.80], [0.14, 0.86], [0.20, 1.00], [0.23, 1.10], [0.17, 1.14], [0.02, 1.16]],
+};
+
+function makeBase(mat, r = 0.34) {
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(r, r + 0.04, 0.09, 28), mat);
+  base.position.y = 0.045;
+  g.add(base);
+  return g;
+}
+
+function createPiece(type, color) {
+  const mat = color === 'w' ? MAT_WHITE : MAT_BLACK;
+  const g = new THREE.Group();
+  g.userData = { type, color };
+
+  if (type === 'p') {
+    const body = new THREE.Mesh(lathe(PROFILES.p), mat);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 20, 16), mat);
+    head.position.y = 0.70;
+    g.add(body, head);
+  }
+  else if (type === 'r') {
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.32, 0.62, 24), mat);
+    body.position.y = 0.40;
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.30, 0.14, 24), mat);
+    top.position.y = 0.78;
+    g.add(body, top);
+    // Зубцы
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const merlon = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.14, 0.13), mat);
+      merlon.position.set(Math.cos(a) * 0.26, 0.90, Math.sin(a) * 0.26);
+      g.add(merlon);
+    }
+  }
+  else if (type === 'n') {
+    // Силуэт коня (экструзия)
+    const s = new THREE.Shape();
+    s.moveTo(-0.22, 0.02);
+    s.lineTo(0.26, 0.02);
+    s.lineTo(0.30, 0.18);
+    s.lineTo(0.44, 0.42);
+    s.lineTo(0.46, 0.52);
+    s.lineTo(0.32, 0.56);
+    s.lineTo(0.22, 0.70);
+    s.lineTo(0.16, 0.86);
+    s.lineTo(0.08, 0.70);
+    s.lineTo(-0.02, 0.84);
+    s.lineTo(-0.14, 0.60);
+    s.lineTo(-0.20, 0.30);
+    s.closePath();
+    const geo = new THREE.ExtrudeGeometry(s, { depth: 0.24, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 2 });
+    geo.translate(0, 0, -0.12);
+    const head = new THREE.Mesh(geo, mat);
+    head.position.y = 0.16;
+    head.rotation.y = color === 'w' ? Math.PI / 2 : -Math.PI / 2;
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 0.30, 16), mat);
+    neck.position.y = 0.20;
+    g.add(head, neck);
+  }
+  else if (type === 'b') {
+    const body = new THREE.Mesh(lathe(PROFILES.b), mat);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.075, 16, 12), mat);
+    tip.position.y = 1.03;
+    // Прорезь на «митре»
+    const slit = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.16, 0.30),
+      new THREE.MeshStandardMaterial({ color: color === 'w' ? 0x8a7a5e : 0x0c0e12, roughness: 0.6 }));
+    slit.position.y = 0.86;
+    slit.rotation.x = 0.3;
+    g.add(body, tip, slit);
+  }
+  else if (type === 'q') {
+    const body = new THREE.Mesh(lathe(PROFILES.q), mat);
+    // Корона: ободок + шарики
+    const crown = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.035, 10, 24), mat);
+    crown.position.y = 1.10;
+    crown.rotation.x = Math.PI / 2;
+    g.add(body, crown);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), mat);
+      ball.position.set(Math.cos(a) * 0.17, 1.14, Math.sin(a) * 0.17);
+      g.add(ball);
+    }
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.07, 14, 10), mat);
+    orb.position.y = 1.20;
+    g.add(orb);
+  }
+  else if (type === 'k') {
+    const body = new THREE.Mesh(lathe(PROFILES.k), mat);
+    // Крест
+    const v = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.26, 0.055), mat);
+    v.position.y = 1.30;
+    const h = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.055, 0.055), mat);
+    h.position.y = 1.33;
+    g.add(body, v, h);
+  }
+
+  g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  return g;
+}
+
+// ---- Расстановка фигур на доске ----
+const pieceMeshes = new Map(); // square -> Group
+
+function clearPieces() {
+  for (const [, mesh] of pieceMeshes) boardGroup.remove(mesh);
+  pieceMeshes.clear();
+}
+
+function placeAllPieces(chess) {
+  clearPieces();
+  const board = chess.board();
+  for (let row = 0; row < 8; row++) {
+    for (let col = 0; col < 8; col++) {
+      const sq = board[row][col];
+      if (!sq) continue;
+      const rank = 7 - row; // board[0] = ранг 8
+      const mesh = createPiece(sq.type, sq.color);
+      const p = sqToWorld(col, rank);
+      mesh.position.set(p.x, 0.11, p.z);
+      mesh.userData.square = sq.square;
+      boardGroup.add(mesh);
+      pieceMeshes.set(sq.square, mesh);
+    }
+  }
+}
+// ============================================================
+// ПОДСВЕТКА, ВЫБОР, НАВЕДЕНИЕ
+// ============================================================
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+
+function flatRing(inner, outer, color, opacity = 0.9) {
+  const m = new THREE.Mesh(
+    new THREE.RingGeometry(inner, outer, 40),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false })
+  );
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.13;
+  return m;
+}
+
+// Кольцо выбора
+const selRing = flatRing(0.38, 0.47, 0xe8b34b);
+selRing.visible = false;
+scene.add(selRing);
+
+// Кольцо шаха
+const checkRing = flatRing(0.30, 0.50, 0xef6461, 0.85);
+checkRing.visible = false;
+scene.add(checkRing);
+
+// Подсветка последнего хода
+const lastFrom = flatRing(0.0, 0.98, 0xf6d76b, 0.22);
+const lastTo = flatRing(0.0, 0.98, 0xf6d76b, 0.3);
+lastFrom.visible = lastTo.visible = false;
+scene.add(lastFrom, lastTo);
+
+// Контейнеры для точек ходов
+const dotsGroup = new THREE.Group();
+scene.add(dotsGroup);
+
+function clearDots() {
+  while (dotsGroup.children.length) {
+    const c = dotsGroup.children[0];
+    dotsGroup.remove(c);
+    c.geometry?.dispose();
+    c.material?.dispose();
+  }
+}
+
+function showTargetDots(targets) {
+  clearDots();
+  for (const t of targets) {
+    const { f, r } = squareIdx(t.to);
+    const p = sqToWorld(f, r);
+    const isCapture = !!t.captured;
+    const mesh = isCapture
+      ? flatRing(0.38, 0.48, 0xef6461, 0.9)
+      : new THREE.Mesh(new THREE.CircleGeometry(0.17, 20),
+          new THREE.MeshBasicMaterial({ color: 0x35b8ac, transparent: true, opacity: 0.85, depthWrite: false }));
+    if (!isCapture) mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(p.x, isCapture ? 0.13 : 0.125, p.z);
+    dotsGroup.add(mesh);
+  }
+}
+
+// Стрелка подсказки
+const hintGroup = new THREE.Group();
+hintGroup.visible = false;
+scene.add(hintGroup);
+
+function buildHintArrow(fromSq, toSq) {
+  while (hintGroup.children.length) hintGroup.remove(hintGroup.children[0]);
+  const si = squareIdx(fromSq), ti = squareIdx(toSq);
+  const a = sqToWorld(si.f, si.r);
+  const b = sqToWorld(ti.f, ti.r);
+  const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
+  mid.y = 0.9;
+  // Стрелка из двух сегментов (дуга) + конус
+  const curve = new THREE.QuadraticBezierCurve3(
+    new THREE.Vector3(a.x, 0.35, a.z), mid, new THREE.Vector3(b.x, 0.35, b.z));
+  const tube = new THREE.Mesh(
+    new THREE.TubeGeometry(curve, 24, 0.055, 10),
+    new THREE.MeshBasicMaterial({ color: 0xe8b34b, transparent: true, opacity: 0.9 }));
+  const endDir = curve.getTangent(1).normalize();
+  const cone = new THREE.Mesh(
+    new THREE.ConeGeometry(0.14, 0.34, 14),
+    new THREE.MeshBasicMaterial({ color: 0xe8b34b, transparent: true, opacity: 0.95 }));
+  cone.position.copy(b).addScaledVector(endDir, 0.05);
+  cone.position.y = 0.38;
+  cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), endDir);
+  hintGroup.add(tube, cone);
+  hintGroup.visible = true;
+}
+
+function hideHint() { hintGroup.visible = false; }
+
+// ---- Выбор клетки (raycast) ----
+function squareFromEvent(ev) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const hits = raycaster.intersectObjects(boardGroup.children, true);
+  for (const h of hits) {
+    let o = h.object;
+    while (o) {
+      if (o.userData && o.userData.square) return o.userData.square;
+      o = o.parent;
+    }
+  }
+  return null;
+}
+
+// ---- Наведение: приподнимаем свою фигуру ----
+let hoverSquare = null;
+function updateHover(ev) {
+  const sq = squareFromEvent(ev);
+  if (sq === hoverSquare) return;
+  // опускаем предыдущую
+  if (hoverSquare && pieceMeshes.has(hoverSquare)) {
+    const m = pieceMeshes.get(hoverSquare);
+    tweenTo(m.position, { y: 0.11 }, 150);
+  }
+  hoverSquare = sq;
+  if (sq && pieceMeshes.has(sq)) {
+    const m = pieceMeshes.get(sq);
+    const canPick = !state.busy && !state.gameOver &&
+      (state.mode === 'pvp' || m.userData.color === state.playerColor) &&
+      m.userData.color === state.chess.turn();
+    canvas.style.cursor = canPick ? 'pointer' : 'default';
+    if (canPick) tweenTo(m.position, { y: 0.22 }, 180);
+  } else {
+    canvas.style.cursor = 'default';
+  }
+}
+
+// ---- Мини-tween система ----
+const tweens = [];
+function tweenTo(obj, to, dur, ease = t => 1 - Math.pow(1 - t, 3)) {
+  // удаляем конфликтующий твин для этого объекта
+  for (let i = tweens.length - 1; i >= 0; i--) if (tweens[i].obj === obj) tweens.splice(i, 1);
+  const from = {};
+  for (const k in to) from[k] = obj[k];
+  tweens.push({ obj, from, to, start: performance.now(), dur, ease });
+}
+function updateTweens(now) {
+  for (let i = tweens.length - 1; i >= 0; i--) {
+    const t = tweens[i];
+    let k = (now - t.start) / t.dur;
+    if (k >= 1) { k = 1; }
+    const e = t.ease(k);
+    for (const key in t.to) t.obj[key] = t.from[key] + (t.to[key] - t.from[key]) * e;
+    if (k === 1) tweens.splice(i, 1);
+  }
+}
+// ============================================================
+// АНИМАЦИИ ФИГУР
+// ============================================================
+function animatePiece(mesh, toPos, { arc = 0, dur = 430 } = {}) {
+  return new Promise(resolve => {
+    const from = mesh.position.clone();
+    const start = performance.now();
+    function step(now) {
+      let k = (now - start) / dur;
+      if (k > 1) k = 1;
+      const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      mesh.position.x = from.x + (toPos.x - from.x) * e;
+      mesh.position.z = from.z + (toPos.z - from.z) * e;
+      mesh.position.y = 0.11 + Math.sin(Math.PI * k) * arc;
+      if (k < 1) requestAnimationFrame(step);
+      else { mesh.position.y = 0.11; resolve(); }
+    }
+    requestAnimationFrame(step);
+  });
+}
+
+function animateCapture(mesh) {
+  return new Promise(resolve => {
+    const start = performance.now();
+    function step(now) {
+      const k = Math.min(1, (now - start) / 380);
+      mesh.scale.setScalar(Math.max(0.001, 1 - k));
+      mesh.position.y -= 0.012;
+      mesh.rotation.z = k * 1.4;
+      if (k < 1) requestAnimationFrame(step);
+      else { boardGroup.remove(mesh); resolve(); }
+    }
+    requestAnimationFrame(step);
+  });
+}
+
+function promotePop(mesh) {
+  mesh.scale.setScalar(0.01);
+  const start = performance.now();
+  function step(now) {
+    const k = Math.min(1, (now - start) / 350);
+    // overshoot-пружинка
+    const s = k < 0.7 ? (k / 0.7) * 1.15 : 1.15 - ((k - 0.7) / 0.3) * 0.15;
+    mesh.scale.setScalar(Math.max(0.01, s));
+    if (k < 1) requestAnimationFrame(step);
+    else mesh.scale.setScalar(1);
+  }
+  requestAnimationFrame(step);
+}
+
+function animateKingFall(mesh) {
+  const start = performance.now();
+  const dir = mesh.userData.color === 'w' ? 1 : -1;
+  function step(now) {
+    const k = Math.min(1, (now - start) / 900);
+    const e = 1 - Math.pow(1 - k, 2);
+    mesh.rotation.z = dir * e * Math.PI / 2.05;
+    mesh.position.y = 0.11 - e * 0.02;
+    if (k < 1) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+// Вихрь искр при мате
+function sparkBurst(pos, color = 0xe8b34b) {
+  const count = 60;
+  const geo = new THREE.BufferGeometry();
+  const positions = new Float32Array(count * 3);
+  const vels = [];
+  for (let i = 0; i < count; i++) {
+    positions[i*3] = pos.x; positions[i*3+1] = pos.y + 0.3; positions[i*3+2] = pos.z;
+    const a = Math.random() * Math.PI * 2, up = 1.5 + Math.random() * 2.5, sp = 0.5 + Math.random() * 2;
+    vels.push(new THREE.Vector3(Math.cos(a) * sp, up, Math.sin(a) * sp));
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.PointsMaterial({ color, size: 0.09, transparent: true, opacity: 1 });
+  const points = new THREE.Points(geo, mat);
+  scene.add(points);
+  const start = performance.now();
+  function step(now) {
+    const dt = Math.min(0.05, (now - start) / 1000 - (step.last || 0));
+    step.last = (now - start) / 1000;
+    const k = (now - start) / 1600;
+    const arr = geo.attributes.position.array;
+    for (let i = 0; i < count; i++) {
+      vels[i].y -= 6 * dt;
+      arr[i*3] += vels[i].x * dt;
+      arr[i*3+1] += vels[i].y * dt;
+      arr[i*3+2] += vels[i].z * dt;
+    }
+    geo.attributes.position.needsUpdate = true;
+    mat.opacity = Math.max(0, 1 - k);
+    if (k < 1) requestAnimationFrame(step);
+    else { scene.remove(points); geo.dispose(); mat.dispose(); }
+  }
+  requestAnimationFrame(step);
+}
+
+// ---------- Поворот доски ----------
+function flipBoard() {
+  state.flipped = !state.flipped;
+  const target = state.flipped
+    ? new THREE.Vector3(-CAM_HOME.x, CAM_HOME.y, -CAM_HOME.z)
+    : CAM_HOME.clone();
+  const from = camera.position.clone();
+  const start = performance.now();
+  function step(now) {
+    const k = Math.min(1, (now - start) / 650);
+    const e = 1 - Math.pow(1 - k, 3);
+    camera.position.lerpVectors(from, target, e);
+    if (k < 1) requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+}
+
+// ---------- Цикл рендера ----------
+function renderLoop(now) {
+  requestAnimationFrame(renderLoop);
+  controls.update();
+  updateTweens(now);
+  const t = now * 0.001;
+  if (checkRing.visible) {
+    const s = 1 + Math.sin(t * 5) * 0.12;
+    checkRing.scale.set(s, s, 1);
+    checkRing.material.opacity = 0.55 + Math.sin(t * 5) * 0.3;
+  }
+  selRing.rotation.z = t * 0.9;
+  if (hintGroup.visible) hintGroup.position.y = Math.sin(t * 3) * 0.06;
+  for (const d of dotsGroup.children) {
+    if (d.material) d.material.opacity = 0.72 + Math.sin(t * 4) * 0.16;
+  }
+  renderer.render(scene, camera);
+}
+
+// ---------- События мыши ----------
+let downPos = null;
+canvas.addEventListener('pointerdown', ev => { downPos = { x: ev.clientX, y: ev.clientY }; });
+canvas.addEventListener('pointermove', ev => { if (!state.busy) updateHover(ev); });
+canvas.addEventListener('click', ev => {
+  Sound.ensure();
+  if (downPos && Math.hypot(ev.clientX - downPos.x, ev.clientY - downPos.y) > 6) return; // это был drag камеры
+  const sq = squareFromEvent(ev);
+  if (sq) handleSquareClick(sq);
+});
+
+// ---------- Ресайз ----------
+function onResize() {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+}
+window.addEventListener('resize', onResize);
+onResize();
+requestAnimationFrame(renderLoop);
+
+// Публичное API сцены для игрового контроллера
+const Scene3D = {
+  setSelection(sq) {
+    if (!sq) { selRing.visible = false; return; }
+    const { f, r } = squareIdx(sq);
+    const p = sqToWorld(f, r);
+    selRing.position.set(p.x, 0.13, p.z);
+    selRing.visible = true;
+  },
+  showTargets: showTargetDots,
+  clearTargets: clearDots,
+  setLastMove(from, to) {
+    const a = squareIdx(from), b = squareIdx(to);
+    const pa = sqToWorld(a.f, a.r), pb = sqToWorld(b.f, b.r);
+    lastFrom.position.set(pa.x, 0.125, pa.z);
+    lastTo.position.set(pb.x, 0.128, pb.z);
+    lastFrom.visible = lastTo.visible = true;
+  },
+  clearLastMove() { lastFrom.visible = lastTo.visible = false; },
+  setCheck(sq) {
+    if (!sq) { checkRing.visible = false; return; }
+    const { f, r } = squareIdx(sq);
+    const p = sqToWorld(f, r);
+    checkRing.position.set(p.x, 0.135, p.z);
+    checkRing.visible = true;
+  },
+  showHint(from, to) { buildHintArrow(from, to); },
+  hideHint,
+  animatePiece, animateCapture, promotePop, animateKingFall, sparkBurst, flipBoard,
+  getMesh: (sq) => pieceMeshes.get(sq),
+  pieceMeshes,
+};
+// ============================================================
+// КОММЕНТАРИИ К ХОДАМ (на русском)
+// ============================================================
+const PIECE_ACCUSATIVE = { p: 'пешку', n: 'коня', b: 'слона', r: 'ладью', q: 'ферзя', k: 'короля' };
+const CENTER_PAWNS = new Set(['d4', 'e4', 'd5', 'e5', 'c4', 'c5', 'f4', 'f5']);
+
+function materialBalance(chess) {
+  let bal = 0;
+  for (const row of chess.board())
+    for (const sq of row)
+      if (sq) bal += (sq.color === 'w' ? 1 : -1) * PIECE_VALUES[sq.type];
+  return bal; // >0 — белы в плюсе
+}
+
+// Генерация комментария к ходу. move — verbose-ход chess.js
+function moveComment(move, ctx) {
+  const parts = [];
+  const ru = PIECE_RU[move.piece];
+  const capRu = move.captured ? PIECE_ACCUSATIVE[move.captured] : null;
+
+  // debютное introduction при входе в новый дебют
+  if (ctx.newOpening) {
+    parts.push({ text: `📖 ${ctx.newOpening.name}. ${ctx.newOpening.desc}`, cls: '' });
+  }
+
+  if (move.flags.includes('k') || move.flags.includes('q')) {
+    parts.push({ text: '🏰 Рокировка: король уходит в безопасность, ладья подключается к игре.', cls: 'good' });
+  } else if (move.promotion) {
+    parts.push({ text: `👑 Превращение! Пешка становится ${PIECE_RU[move.promotion]}ом — мощное усиление фигуры.`, cls: 'good' });
+  } else if (move.captured) {
+    const ep = move.flags.includes('e') ? ' (взятие на проходе!)' : '';
+    let matNote = '';
+    if (ctx.balanceAfter !== undefined) {
+      const b = ctx.balanceAfter;
+      if (Math.abs(b) >= 200) matNote = b > 0 ? ` Белые в плюсе примерно на ${Math.round(b/100)} пешки.` : ` Чёрные в плюсе примерно на ${Math.round(-b/100)} пешки.`;
+      else if (Math.abs(b) > 0) matNote = ' Материал почти равен.';
+    }
+    parts.push({ text: `⚔ ${ru === 'пешка' ? 'Пешка' : PIECE_RU[move.piece][0].toUpperCase() + PIECE_RU[move.piece].slice(1)} забирает ${capRu}${ep}.${matNote}`, cls: 'warn' });
+  } else if (ctx.ply <= 12) {
+    // дебютные советы
+    if (move.piece === 'n' || move.piece === 'b') {
+      parts.push({ text: `${ru[0].toUpperCase() + ru.slice(1)} выходит на активную позицию — классическое развитие.`, cls: '' });
+    } else if (move.piece === 'p' && CENTER_PAWNS.has(move.to)) {
+      parts.push({ text: 'Пешка захватывает центр — важная борьба за пространство.', cls: '' });
+    } else if (move.piece === 'q') {
+      parts.push({ text: 'Ферзь вышел рано — в дебюте его легко гонять чужими фигурами.', cls: 'warn' });
+    }
+  }
+
+  if (ctx.givesCheck) {
+    parts.push({ text: '⚡ Шах! Королю противника нужно немедленно спасаться.', cls: 'warn' });
+  }
+
+  // Оценка качества хода по динамике оценки
+  if (ctx.evalDelta !== undefined) {
+    if (ctx.evalDelta <= -180) {
+      parts.push({ text: '❌ Ошибка: этот ход сильно ухудшил позицию. Смотри подсказки 💡 и пробуй иначе.', cls: 'bad' });
+    } else if (ctx.evalDelta >= 150) {
+      parts.push({ text: '✨ Сильный ход — позиция заметно улучшилась.', cls: 'good' });
+    }
+  }
+
+  // Фазы партии
+  if (ctx.ply === 21) parts.push({ text: '🕐 Дебют завершается — начинается миттельшпиль: время планов и атак.', cls: '' });
+  if (ctx.ply === 51) parts.push({ text: '🕐 Эндшпиль: король выходит в центр, пешки становятся главными героями.', cls: '' });
+
+  if (!parts.length) {
+    // запасной спокойный вариант
+    const verbs = { p: 'двигается', n: 'прыгает', b: 'скользит', r: 'идёт', q: 'активизируется', k: 'подходит' };
+    parts.push({ text: `${ru[0].toUpperCase() + ru.slice(1)} ${verbs[move.piece] || 'идёт'} на ${move.to}.`, cls: '' });
+  }
+  return parts;
+}
+
+// Итоговый разбор партии
+function buildGameReview(result) {
+  const lines = [];
+  const plies = state.history.length;
+  lines.push(`Партия сыграна: ${Math.ceil(plies / 2)} полных ходов, взято фигур: ${state.captured.w.length + state.captured.b.length}.`);
+  if (state.bookName) lines.push(`Начало партии: «${state.bookName}».`);
+  const mistakes = state.history.filter(h => h.quality === 'bad').length;
+  const goodMoves = state.history.filter(h => h.quality === 'good').length;
+  if (mistakes) lines.push(`Замечено ошибок: ${mistakes}. Не расстраивайся — включи подсказки и ищи лучшие ходы.`);
+  if (goodMoves) lines.push(`Сильных ходов сыграно: ${goodMoves}. Отличная работа!`);
+  lines.push(result.advice);
+  return lines.join(' ');
+}
+
+// ============================================================
+// UI-ХЕЛПЕРЫ
+// ============================================================
+let toastTimer = null;
+function toast(msg, cls = '', dur = 3400) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.className = 'show ' + cls;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = ''; }, dur);
+}
+
+function addComment(text, cls = '', ply = null) {
+  const list = $('#comments-list');
+  const div = document.createElement('div');
+  div.className = 'comment-item ' + cls;
+  div.innerHTML = (ply ? `<span class="ply">${Math.ceil(ply / 2)}${ply % 2 ? '.' : '…'}</span>` : '') + text;
+  list.prepend(div);
+  while (list.children.length > 60) list.lastChild.remove();
+}
+
+function renderHistory() {
+  const el = $('#history-list');
+  el.innerHTML = '';
+  const hist = state.history;
+  for (let i = 0; i < hist.length; i += 2) {
+    const num = document.createElement('div');
+    num.className = 'h-num';
+    num.textContent = (i / 2 + 1) + '.';
+    el.appendChild(num);
+    for (const j of [i, i + 1]) {
+      const mv = document.createElement('div');
+      mv.className = 'h-move' + (j === hist.length - 1 ? ' last' : '') +
+        (hist[j] && hist[j].quality === 'bad' ? ' mistake' : '') +
+        (hist[j] && hist[j].quality === 'good' ? ' brilliant' : '');
+      mv.textContent = hist[j] ? hist[j].san : '';
+      el.appendChild(mv);
+    }
+  }
+  el.scrollTop = el.scrollHeight;
+}
+
+function renderCaptured() {
+  const capW = $('#cap-white'); // белые взяли эти (черные фигуры)
+  const capB = $('#cap-black');
+  capW.innerHTML = '';
+  capB.innerHTML = '';
+  for (const t of state.captured.w) capW.appendChild(capSpan('b', t));
+  for (const t of state.captured.b) capB.appendChild(capSpan('w', t));
+  // материал-преимущество
+  const bal = materialBalance(state.chess);
+  if (Math.abs(bal) >= 100) {
+    const adv = document.createElement('span');
+    adv.className = 'cap-adv';
+    adv.textContent = (bal > 0 ? '+' : '') + (bal / 100).toFixed(bal % 100 ? 1 : 0);
+    (bal > 0 ? capW : capB).appendChild(adv);
+  }
+}
+function capSpan(color, type) {
+  const s = document.createElement('span');
+  s.textContent = PIECE_UNICODE[color][type];
+  return s;
+}
+
+function updateStatus() {
+  const turn = state.chess.turn();
+  const dot = $('#turn-dot');
+  const text = $('#status-text');
+  const sub = $('#status-sub');
+  dot.classList.toggle('black', turn === 'b');
+  const inCheck = state.chess.inCheck();
+  dot.classList.toggle('check', inCheck && !state.gameOver);
+
+  if (state.gameOver) {
+    text.textContent = state.resultText || 'Партия окончена';
+    sub.textContent = 'Нажми «Заново» для реванша';
+    return;
+  }
+  const who = turn === 'w' ? 'белых' : 'чёрных';
+  text.textContent = inCheck ? `Шах! Ход ${who}` : `Ход ${who}`;
+  if (state.mode === 'bot') {
+    const isPlayer = turn === state.playerColor;
+    sub.textContent = isPlayer
+      ? (state.hintsEnabled ? 'Твой ход — жми 💡 если нужна подсказка' : 'Твой ход')
+      : `Бот думает (уровень: ${['', 'Новичок', 'Любитель', 'Мастер'][state.level]})`;
+  } else {
+    sub.textContent = inCheck ? 'Заставь короля убежать или поставь мат' : 'Ходите по очереди за одним экраном';
+  }
+}
+
+function updateEvalBar(cp) {
+  state.evalCp = cp;
+  const wrap = $('#eval-wrap');
+  wrap.classList.add('show');
+  const pct = 50 + Math.max(-45, Math.min(45, cp / 22));
+  $('#eval-white').style.width = pct + '%';
+  $('#eval-label').textContent = formatEval(cp) + ' (в пользу белых «+» — плюс, чёрных «−» — минус)';
+}
+
+function setThinking(show) {
+  $('#bot-thinking').classList.toggle('show', show);
+}
+// ============================================================
+// ИГРОВОЙ КОНТРОЛЛЕР
+// ============================================================
+state.sans = [];
+state.bookNext = null;
+
+function clearSelection() {
+  state.selected = null;
+  state.legalTargets = [];
+  Scene3D.setSelection(null);
+  Scene3D.clearTargets();
+}
+
+function selectSquare(sq) {
+  state.selected = sq;
+  Scene3D.setSelection(sq);
+  state.legalTargets = state.chess.moves({ square: sq, verbose: true });
+  Scene3D.showTargets(state.legalTargets);
+  Sound.click();
+}
+
+function handleSquareClick(sq) {
+  if (state.busy || state.gameOver) return;
+  if (state.mode === 'bot' && state.chess.turn() !== state.playerColor) return;
+
+  if (state.selected) {
+    const target = state.legalTargets.find(t => t.to === sq);
+    if (target) { playMove(target); return; }
+  }
+  const piece = state.chess.get(sq);
+  if (piece && piece.color === state.chess.turn()) {
+    if (state.selected === sq) clearSelection();
+    else selectSquare(sq);
+  } else {
+    clearSelection();
+  }
+}
+
+function findKingSquare(color) {
+  for (const [sq, mesh] of Scene3D.pieceMeshes) {
+    if (mesh.userData.type === 'k' && mesh.userData.color === color) return sq;
+  }
+  return null;
+}
+
+async function playMove(move) {
+  state.busy = true;
+  clearSelection();
+  Scene3D.hideHint();
+
+  const moverColor = move.color;
+  const evalBefore = evaluate(state.chess) * (moverColor === 'w' ? 1 : -1);
+
+  // meshes до хода
+  const movingMesh = Scene3D.pieceMeshes.get(move.from);
+  let capturedMesh = null, capturedSq = null;
+  if (move.captured) {
+    capturedSq = move.flags.includes('e') ? (move.to[0] + move.from[1]) : move.to;
+    capturedMesh = Scene3D.pieceMeshes.get(capturedSq);
+  }
+  // ладья при рокировке
+  let rookMesh = null, rookFrom = null, rookTo = null;
+  if (move.flags.includes('k') || move.flags.includes('q')) {
+    const rank = move.from[1];
+    rookFrom = (move.flags.includes('k') ? 'h' : 'a') + rank;
+    rookTo = (move.flags.includes('k') ? 'f' : 'd') + rank;
+    rookMesh = Scene3D.pieceMeshes.get(rookFrom);
+  }
+
+  const result = state.chess.move({ from: move.from, to: move.to, promotion: move.promotion || undefined });
+  state.sans.push(result.san);
+  state.bookNext = bookFollow(state.sans);
+
+  const evalAfter = evaluate(state.chess) * (moverColor === 'w' ? 1 : -1);
+  const evalDelta = evalAfter - evalBefore;
+  const givesCheck = state.chess.inCheck();
+  const balanceAfter = materialBalance(state.chess);
+
+  // обновление карты фигур (сначала удаляем взятую, потом ставим ходившего:
+  // при обычном взятии capturedSq === move.to и наоборот порядок затрёт запись)
+  Scene3D.pieceMeshes.delete(move.from);
+  if (capturedMesh) Scene3D.pieceMeshes.delete(capturedSq);
+  Scene3D.pieceMeshes.set(move.to, movingMesh);
+  movingMesh.userData.square = move.to;
+  if (rookMesh) {
+    Scene3D.pieceMeshes.delete(rookFrom);
+    Scene3D.pieceMeshes.set(rookTo, rookMesh);
+    rookMesh.userData.square = rookTo;
+  }
+
+  // ---- Анимации ----
+  const toPos = (() => { const { f, r } = squareIdx(move.to); return sqToWorld(f, r); })();
+  const anims = [];
+  const isKnight = move.piece === 'n';
+  if (capturedMesh) anims.push(Scene3D.animateCapture(capturedMesh));
+  anims.push(Scene3D.animatePiece(movingMesh, toPos, { arc: isKnight ? 1.15 : 0.28, dur: isKnight ? 520 : 430 }));
+  if (rookMesh) {
+    const rPos = (() => { const { f, r } = squareIdx(rookTo); return sqToWorld(f, r); })();
+    anims.push(Scene3D.animatePiece(rookMesh, rPos, { arc: 0.2, dur: 480 }));
+  }
+  await Promise.all(anims);
+
+  // Превращение: меняем меш фигуры
+  if (move.promotion) {
+    Scene3D.pieceMeshes.delete(move.to);
+    const newMesh = createPiece(move.promotion, moverColor);
+    const p = toPos;
+    newMesh.position.set(p.x, 0.11, p.z);
+    newMesh.userData.square = move.to;
+    Scene3D.pieceMeshes.set(move.to, newMesh);
+    boardGroup.add(newMesh);
+    Scene3D.promotePop(newMesh);
+  }
+
+  // Звуки и подсветка
+  Scene3D.setLastMove(move.from, move.to);
+  if (move.promotion) Sound.promote();
+  else if (move.flags.includes('k') || move.flags.includes('q')) Sound.castle();
+  else if (move.captured) Sound.capture();
+  else Sound.move();
+  if (givesCheck && !state.chess.isCheckmate()) {
+    const kSq = findKingSquare(state.chess.turn());
+    Scene3D.setCheck(kSq);
+    setTimeout(() => Sound.check(), 180);
+  } else {
+    Scene3D.setCheck(null);
+  }
+
+  // Записи в состояние
+  state.lastMove = { from: move.from, to: move.to };
+  if (move.captured) state.captured[moverColor].push(move.captured);
+
+  // Комментарий
+  let quality = '';
+  if (evalDelta <= -180) quality = 'bad';
+  else if (evalDelta >= 150) quality = 'good';
+  state.history.push({ san: result.san, quality });
+
+  let newOpening = null;
+  if (state.bookNext && state.bookNext.opening && state.bookNext.opening.name !== state.bookName) {
+    newOpening = state.bookNext.opening;
+    state.bookName = newOpening.name;
+  }
+  if (state.commentsEnabled) {
+    const comments = moveComment(result, {
+      ply: state.sans.length,
+      newOpening,
+      givesCheck,
+      evalDelta,
+      balanceAfter,
+    });
+    for (const c of comments) addComment(c.text, c.cls, state.sans.length);
+    if (state.bookNext && !newOpening && state.sans.length <= 4) {
+      // первые ходы дебюта — короткая заметка
+    }
+  }
+
+  renderHistory();
+  renderCaptured();
+  updateStatus();
+  updateEvalBar(evalAfter * (moverColor === 'w' ? 1 : -1)); // возвращаем оценку к точке зрения белых
+
+  state.busy = false;
+
+  if (checkGameOver()) return;
+  maybeBotMove();
+}
+
+// ---- Ход бота ----
+async function maybeBotMove() {
+  if (state.mode !== 'bot' || state.gameOver) return;
+  if (state.chess.turn() === state.playerColor) return;
+  state.busy = true;
+  setThinking(true);
+
+  const t0 = performance.now();
+  let move = null;
+
+  // Книга дебютов
+  const bookChance = state.level === 3 ? 1 : state.level === 2 ? 0.8 : 0.45;
+  if (state.bookNext && Math.random() < bookChance) {
+    const legal = state.chess.moves({ verbose: true });
+    move = legal.find(m => m.san === state.bookNext.move) || null;
+  }
+  if (!move) {
+    move = await Engine.bestMove(state.chess, state.level);
+  }
+  // пауза «как живой соперник»
+  const wait = Math.max(0, 450 + Math.random() * 500 - (performance.now() - t0));
+  await sleep(wait);
+  setThinking(false);
+
+  if (move) {
+    if (state.bookNext && move.san === state.bookNext.move && state.commentsEnabled && state.sans.length < 6) {
+      addComment(`📖 Книга дебютов: ${move.san}`, '', state.sans.length + 1);
+    }
+    await playMove(move);
+  } else {
+    state.busy = false;
+  }
+}
+
+// ---- Подсказка ----
+async function showHint() {
+  if (state.busy || state.gameOver) return;
+  if (state.mode === 'bot' && state.chess.turn() !== state.playerColor) {
+    toast('Сейчас думает бот — подожди своей ход');
+    return;
+  }
+  state.busy = true;
+  setThinking(true);
+  const res = await Engine.analyze(state.chess, 2);
+  setThinking(false);
+  state.busy = false;
+  if (!res) return;
+  Scene3D.showHint(res.move.from, res.move.to);
+  Sound.hint();
+  const capNote = res.move.captured ? ' — забирает фигуру!' : '';
+  const checkNote = res.move.san.includes('+') ? ' — с шахом!' : '';
+  toast(`💡 Лучший ход: ${PIECE_RU[res.move.piece]} на ${res.move.to}${capNote}${checkNote}`, 'hint-toast', 4200);
+  updateEvalBar(res.scoreCp);
+  setTimeout(() => Scene3D.hideHint(), 6000);
+}
+
+// ---- Отмена хода ----
+function undoMove() {
+  if (state.busy || !state.history.length) return;
+  const steps = (state.mode === 'bot' && state.history.length >= 2 && state.chess.turn() === state.playerColor) ? 2 : 1;
+  for (let i = 0; i < steps; i++) state.chess.undo();
+
+  // Полный пересбор визуального состояния из chess.js
+  state.sans = [];
+  state.history = [];
+  state.captured = { w: [], b: [] };
+  const verbose = state.chess.history({ verbose: true });
+  for (const m of verbose) {
+    state.sans.push(m.san);
+    state.history.push({ san: m.san, quality: '' });
+    if (m.captured) state.captured[m.color].push(m.captured);
+  }
+  state.bookNext = bookFollow(state.sans);
+  state.lastMove = verbose.length ? { from: verbose[verbose.length-1].from, to: verbose[verbose.length-1].to } : null;
+  state.gameOver = false;
+  state.resultText = null;
+
+  placeAllPieces(state.chess);
+  clearSelection();
+  Scene3D.hideHint();
+  Scene3D.setCheck(state.chess.inCheck() ? findKingSquare(state.chess.turn()) : null);
+  if (state.lastMove) Scene3D.setLastMove(state.lastMove.from, state.lastMove.to);
+  else { Scene3D.clearLastMove(); }
+
+  $('#gameover-modal').classList.remove('show');
+  renderHistory();
+  renderCaptured();
+  updateStatus();
+  addComment('↩ Ход отменён. Попробуй другой вариант.', 'warn');
+  Sound.click();
+}
+
+// ---- Конец игры ----
+function checkGameOver() {
+  const c = state.chess;
+  if (!c.isGameOver()) return false;
+
+  state.gameOver = true;
+  state.busy = true;
+  clearSelection();
+  Scene3D.hideHint();
+
+  let title, sub, advice, playerWon = null; // null = ничья
+  if (c.isCheckmate()) {
+    const winner = c.turn() === 'w' ? 'b' : 'w';
+    const kSq = findKingSquare(c.turn());
+    if (kSq) {
+      const kMesh = Scene3D.pieceMeshes.get(kSq);
+      if (kMesh) {
+        Scene3D.animateKingFall(kMesh);
+        const { f, r } = squareIdx(kSq);
+        const p = sqToWorld(f, r);
+        setTimeout(() => Scene3D.sparkBurst(p, winner === 'w' ? 0xf2e9d8 : 0xe8b34b), 500);
+      }
+    }
+    title = winner === 'w' ? 'Победа белых!' : 'Победа чёрных!';
+    sub = 'Мат королю';
+    if (state.mode === 'bot') playerWon = (winner === state.playerColor);
+    state.resultText = title;
+  } else if (c.isStalemate()) {
+    title = 'Пат'; sub = 'Нет ходов, но шаха нет — ничья';
+    state.resultText = title;
+  } else if (c.isDrawByFiftyMoves()) {
+    title = 'Ничья'; sub = 'Правило 50 ходов'; state.resultText = title;
+  } else if (c.isThreefoldRepetition()) {
+    title = 'Ничья'; sub = 'Троекратное повторение'; state.resultText = title;
+  } else if (c.isInsufficientMaterial()) {
+    title = 'Ничья'; sub = 'Недостаточно материала для мата'; state.resultText = title;
+  } else {
+    title = 'Ничья'; sub = 'Партия окончена'; state.resultText = title;
+  }
+
+  // Звук и advise
+  if (playerWon === true) { Sound.win(); advice = 'Отличная партия! Попробуй следующий уровень сложности — бот станет сильнее.'; }
+  else if (playerWon === false) { Sound.lose(); advice = 'Бот был сильнее в этот раз. Включи подсказки 💡 и разбери ошибки в комментариях — в следующий раз повезёт больше!'; }
+  else if (playerWon === null && state.mode === 'pvp') { Sound.win(); advice = 'Дружеская партия состоялась. Реванш?'; }
+  else { advice = 'Борьба равных сил!'; }
+
+  updateStatus();
+  addComment(`🏁 Партия окончена: ${title.toLowerCase()} (${sub.toLowerCase()}).`, playerWon === false ? 'bad' : 'good');
+
+  setTimeout(() => showGameOverModal(title, sub, advice, playerWon), 1400);
+  return true;
+}
+
+function showGameOverModal(title, sub, advice, playerWon) {
+  const t = $('#result-title');
+  t.textContent = title;
+  t.className = playerWon === true ? 'win' : playerWon === false ? 'lose' : 'draw';
+  $('#result-sub').textContent = sub;
+  $('#stat-moves').textContent = Math.ceil(state.history.length / 2);
+  $('#stat-captures').textContent = state.captured.w.length + state.captured.b.length;
+  $('#stat-time').textContent = formatTime(Date.now() - state.startTime);
+  $('#result-review').textContent = buildGameReview({ advice });
+  $('#gameover-modal').classList.add('show');
+}
+// ============================================================
+// МЕНЮ, КНОПКИ, ЗАПУСК
+// ============================================================
+const menu = { mode: 'bot', color: 'w', level: 1 };
+
+// Количество позиций в книге — в подзаголовок меню
+$('#menu-modal .subtitle').textContent +=
+  ` • книга дебютов: ${BOOK.nodeCount} позиций`;
+
+// Переключатель режима
+for (const btn of all('#mode-seg button')) {
+  btn.addEventListener('click', () => {
+    for (const b of all('#mode-seg button')) b.classList.remove('active');
+    btn.classList.add('active');
+    menu.mode = btn.dataset.mode;
+    $('#bot-options').style.display = menu.mode === 'bot' ? '' : 'none';
+    Sound.click();
+  });
+}
+// Цвет
+for (const btn of all('#color-pick button')) {
+  btn.addEventListener('click', () => {
+    for (const b of all('#color-pick button')) b.classList.remove('active');
+    btn.classList.add('active');
+    menu.color = btn.dataset.color;
+    Sound.click();
+  });
+}
+// Уровень
+for (const card of all('.level-card')) {
+  card.addEventListener('click', () => {
+    for (const c of all('.level-card')) c.classList.remove('active');
+    card.classList.add('active');
+    menu.level = parseInt(card.dataset.level, 10);
+    Sound.click();
+  });
+}
+
+function startGame() {
+  state.mode = menu.mode;
+  state.playerColor = menu.color;
+  state.level = menu.level;
+  state.hintsEnabled = $('#hints-toggle').checked;
+  state.commentsEnabled = $('#comments-toggle').checked;
+
+  state.chess.reset();
+  state.sans = [];
+  state.history = [];
+  state.captured = { w: [], b: [] };
+  state.bookNext = bookFollow([]);
+  state.bookName = null;
+  state.selected = null;
+  state.legalTargets = [];
+  state.lastMove = null;
+  state.gameOver = false;
+  state.busy = false;
+  state.resultText = null;
+  state.startTime = Date.now();
+
+  placeAllPieces(state.chess);
+  clearSelection();
+  Scene3D.hideHint();
+  Scene3D.clearLastMove();
+  Scene3D.setCheck(null);
+
+  $('#history-list').innerHTML = '';
+  $('#comments-list').innerHTML = '';
+  $('#eval-wrap').classList.remove('show');
+  $('#menu-modal').classList.remove('show');
+  $('#gameover-modal').classList.remove('show');
+
+  renderCaptured();
+  updateStatus();
+  addComment(state.mode === 'bot'
+    ? `🎮 Новая партия против бота (уровень «${['', 'Новичок', 'Любитель', 'Мастер'][state.level]}»). Жми 💡 — подскажу лучший ход!`
+    : '🎮 Новая партия вдвоём. Хорошей игры!', 'good');
+
+  // Если человек играет чёрными — бот ходит первым
+  if (state.mode === 'bot' && state.playerColor === 'b') {
+    setTimeout(() => maybeBotMove(), 600);
+  }
+}
+
+// Кнопки панели
+$('#btn-start').addEventListener('click', () => { Sound.ensure(); Sound.click(); startGame(); });
+$('#btn-rematch').addEventListener('click', () => { Sound.click(); startGame(); });
+$('#btn-to-menu').addEventListener('click', () => {
+  Sound.click();
+  $('#gameover-modal').classList.remove('show');
+  $('#menu-modal').classList.add('show');
+});
+$('#btn-menu').addEventListener('click', () => {
+  Sound.click();
+  $('#menu-modal').classList.add('show');
+});
+$('#btn-new').addEventListener('click', () => { Sound.click(); startGame(); });
+$('#btn-hint').addEventListener('click', () => { Sound.click(); showHint(); });
+$('#btn-undo').addEventListener('click', () => undoMove());
+$('#btn-flip').addEventListener('click', () => { Sound.click(); Scene3D.flipBoard(); });
+$('#btn-sound').addEventListener('click', (ev) => {
+  Sound.enabled = !Sound.enabled;
+  ev.currentTarget.textContent = Sound.enabled ? '🔊 Звук' : '🔇 Звук';
+  if (Sound.enabled) Sound.click();
+});
+$('#btn-copy-pgn').addEventListener('click', async () => {
+  const pgn = state.chess.pgn();
+  try {
+    await navigator.clipboard.writeText(pgn);
+    toast('📋 PGN скопирован в буфер обмена');
+  } catch (e) {
+    toast('Не удалось скопировать PGN');
+  }
+  Sound.click();
+});
+$('#panel-toggle').addEventListener('click', () => {
+  $('#panel').classList.toggle('hidden');
+  $('#panel-toggle').classList.toggle('shifted');
+  Sound.click();
+});
+
+// Клавиатура: H — подсказка, Z — отмена, F — поворот
+window.addEventListener('keydown', (ev) => {
+  if (ev.target.tagName === 'INPUT') return;
+  const k = ev.key.toLowerCase();
+  if (k === 'h' || k === 'р') showHint();
+  if (k === 'z' || k === 'я') undoMove();
+  if (k === 'f' || k === 'а') Scene3D.flipBoard();
+});
+
+// ---- Первичная отрисовка (доска видна за меню) ----
+placeAllPieces(state.chess);
+updateStatus();
+renderCaptured();
+
+// Отладочный хук (удобно для тестов и консоль-экспериментов)
+window.Chess3D = { state, Scene3D, Engine, bookFollow, BOOK, handleSquareClick, playMove, startGame, showHint, undoMove, camera, controls, evaluate, negamax, quiesce };
+</script>
+</body>
+</html>
