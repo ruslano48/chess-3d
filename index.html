@@ -408,7 +408,7 @@ body {
         <div class="levels" id="levels">
           <button class="level-card active" data-level="1">
             <span class="icon">🌱</span>
-            <span class="info"><b>Новичок</b><span>Думает на ход вперёд, иногда ошибается. Идеально для первого опыта — подсказки помогают учиться.</span></span>
+            <span class="info"><b>Новичок</b><span>Видит маты и взятия, но считает только на ход вперёд и иногда ошибается. Идеально для первого опыта — подсказки помогают учиться.</span></span>
           </button>
           <button class="level-card" data-level="2">
             <span class="icon">⚔️</span>
@@ -910,6 +910,7 @@ function bookFollow(sans) {
 // ДВИЖОК: оценка позиции + negamax с alpha-beta
 // ============================================================
 const MATE = 100000;
+let searchStopAt = 0; // performance.now()-дедлайн текущего поиска
 
 function evaluate(chess) {
   const board = chess.board(); // board[0] = ранг 8
@@ -1007,6 +1008,8 @@ function quiesce(chess, alpha, beta) {
 }
 
 function negamax(chess, depth, alpha, beta, ply) {
+  // Дедлайн поиска: внеза лимита быстро разматываемся, не морозя UI
+  if (performance.now() > searchStopAt) return alpha;
   if (chess.isGameOver()) {
     if (chess.isCheckmate()) return -MATE + ply;
     return 0;
@@ -1032,29 +1035,32 @@ const Engine = {
     if (!moves.length) return null;
 
     if (level === 1) {
-      // Новичок: глубина 1, иногда «человеческая» ошибка, без абсурдных ходов
-      if (Math.random() < 0.18) return moves[Math.floor(Math.random() * moves.length)];
-      // Отбрасываем явно странные ходы (боком/ферзём без цели), оставляем разумные
-      const sensible = moves.filter(m =>
+      // Новичок: глубина 1 с квартет-поиском (видит маты и висящие фигуры),
+      // но иногда «человеческая» ошибка и без глубокого расчёта
+      if (Math.random() < 0.12) return moves[Math.floor(Math.random() * moves.length)];
+      const sensible = (m) =>
         m.captured || m.promotion ||
         m.flags.includes('k') || m.flags.includes('q') ||
         m.piece === 'n' || m.piece === 'b' ||
-        (m.piece === 'p' && ('cdef'.includes(m.to[0]) || m.to[1] === '4' || m.to[1] === '5'))
-      );
-      const poolMoves = sensible.length ? sensible : moves;
-      const turn = chess.turn();
+        (m.piece === 'p' && ('cdef'.includes(m.to[0]) || m.to[1] === '4' || m.to[1] === '5'));
+      searchStopAt = performance.now() + 2000;
       let best = -Infinity;
       const scored = [];
-      for (const m of poolMoves) {
+      for (const m of moves) {
         chess.move(m);
-        const score = evaluate(chess) * (turn === 'w' ? 1 : -1);
+        // оценка с точки зрения ходившего: мат и взятия учитываются поиском
+        const score = -negamax(chess, 0, -1e9, 1e9, 1);
         chess.undo();
         scored.push({ m, score });
         if (score > best) best = score;
         await sleep(0);
       }
-      // Берём случайный ход из «приличных» (в пределах 60 центи-пешек от лучшего)
-      const pool = scored.filter(x => x.score > best - 60);
+      // Кандидаты — в пределах 60 центи-пешек от лучшего; из них отбрасываем
+      // явно странные (боком/ферзём/пешкой боком без цели), но маты и шахи
+      // всегда в приоритете, потому что их оценка максимальна
+      let pool = scored.filter(x => x.score > best - 60);
+      const sensiblePool = pool.filter(x => sensible(x.m));
+      if (sensiblePool.length) pool = sensiblePool;
       pool.sort((a, b) => b.score - a.score);
       return pool[Math.floor(Math.random() * pool.length)].m;
     }
@@ -1062,6 +1068,7 @@ const Engine = {
     const maxDepth = level === 2 ? 2 : 4;
     const timeLimit = level === 2 ? 900 : 2400;
     const t0 = performance.now();
+    searchStopAt = t0 + timeLimit + 400; // жёсткий дедлайн внутри поиска
     let bestMove = moves[0], bestScore = -Infinity;
 
     // Итеративное углубление
@@ -1069,6 +1076,7 @@ const Engine = {
       let alpha = -1e9, localBest = null, localScore = -Infinity;
       const ordered = orderMoves(moves);
       for (const m of ordered) {
+        if (performance.now() > searchStopAt) break;
         chess.move(m);
         const score = -negamax(chess, depth - 1, -1e9, -alpha, 1);
         chess.undo();
@@ -1080,7 +1088,7 @@ const Engine = {
       // Переставляем ходы: лучший вперёд (для улучшения отсечения на след. итерации)
       moves.splice(0, moves.length, localBest, ...ordered.filter(x => x !== localBest));
       if (Math.abs(bestScore) > MATE - 100) break;
-      if (performance.now() - t0 > timeLimit) break;
+      if (performance.now() > searchStopAt) break;
     }
     return bestMove;
   },
